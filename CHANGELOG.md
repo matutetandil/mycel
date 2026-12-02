@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.12.1] - 2026-12-02
+
+### Security
+
+Rebuild only: no source or dependency changes. Every finding below is in the Alpine base of the 3.12.0 image and was published after it shipped (the weekly scan of the published image was clean on 2026-11-30). The build upgrades Alpine packages, so rebuilding is the fix. None of them is reachable from Mycel itself: the binary is pure Go and does not link OpenSSL, nothing in the image speaks QUIC, and Mycel never starts BusyBox's `httpd`.
+
+- **OpenSSL 3.5.9-r1 → 3.5.10-r0** (`libssl3`, `libcrypto3`): `CVE-2026-107494` and `CVE-2026-124709` (HIGH, denial of service in QUIC frame and stream handling), `CVE-2026-120666`, `CVE-2026-121482`, `CVE-2026-84786` (MEDIUM) and `CVE-2026-107493`, `CVE-2026-84785` (LOW).
+- **BusyBox 1.37.0-r31 → 1.37.0-r32** (`busybox`, `busybox-binsh`, `ssl_client`): `CVE-2026-140044` (HIGH, information disclosure through an unconfigured HTTP daemon).
+
 ## [3.12.0] - 2026-11-26
 
 ### Added
