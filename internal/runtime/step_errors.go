@@ -68,3 +68,80 @@ func wordList(words map[string]bool) string {
 	sort.Strings(out)
 	return strings.Join(out, ", ")
 }
+
+// ValidateFlowSteps reports a step that calls a flow (#147) and cannot do what
+// it says: the flow does not exist, the step calls the flow it is in, or it
+// carries the other kind of step's attributes — connector attributes on a flow
+// call go nowhere, and for_each, input or concurrency on a connector call are
+// read by nothing.
+func ValidateFlowSteps(config *parser.Configuration) []error {
+	if config == nil {
+		return nil
+	}
+
+	declared := make(map[string]string, len(config.Flows))
+	for _, f := range config.Flows {
+		if f != nil {
+			declared[f.Name] = f.Name
+		}
+	}
+
+	var errs []error
+	for _, f := range config.Flows {
+		if f == nil {
+			continue
+		}
+		for i, step := range f.Steps {
+			if step == nil {
+				continue
+			}
+			name := step.Name
+			if name == "" {
+				name = fmt.Sprintf("%d", i)
+			}
+
+			if step.Flow == "" {
+				var stray []string
+				if step.ForEach != "" {
+					stray = append(stray, "for_each")
+				}
+				if step.Input != nil {
+					stray = append(stray, "input")
+				}
+				if step.Concurrency != 0 {
+					stray = append(stray, "concurrency")
+				}
+				if len(stray) > 0 {
+					errs = append(errs, fmt.Errorf(
+						"flow %q: step %q sets %s, which only a step that calls a flow (flow = ...) reads",
+						f.Name, name, strings.Join(stray, ", ")))
+				}
+				continue
+			}
+
+			if _, exists := declared[step.Flow]; !exists {
+				errs = append(errs, fmt.Errorf("flow %q: step %q calls flow %q, which no flow block declares%s",
+					f.Name, name, step.Flow, nearestName(step.Flow, declared)))
+			}
+			if step.Flow == f.Name {
+				errs = append(errs, fmt.Errorf("flow %q: step %q calls the flow it is in", f.Name, name))
+			}
+
+			var stray []string
+			for key := range step.ConnectorParams {
+				stray = append(stray, key)
+			}
+			if step.Envelope != "" {
+				stray = append(stray, "envelope")
+			}
+			if len(stray) > 0 {
+				sort.Strings(stray)
+				errs = append(errs, fmt.Errorf(
+					"flow %q: step %q calls flow %q and sets %s, which only a connector call reads — "+
+						"the called flow's input goes in input = { ... }",
+					f.Name, name, step.Flow, strings.Join(stray, ", ")))
+			}
+		}
+	}
+	return errs
+}

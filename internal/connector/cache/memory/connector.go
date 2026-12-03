@@ -36,7 +36,8 @@ type Connector struct {
 	mu     sync.RWMutex
 
 	// For cleanup goroutine
-	stopCh chan struct{}
+	stopCh    chan struct{}
+	closeOnce sync.Once
 }
 
 // New creates a new memory cache connector.
@@ -80,13 +81,9 @@ func (c *Connector) Connect(ctx context.Context) error {
 
 // Close stops the cache and cleanup goroutine.
 func (c *Connector) Close(ctx context.Context) error {
-	select {
-	case <-c.stopCh:
-		// Already closed
-		return nil
-	default:
-		close(c.stopCh)
-	}
+	// Once: two closes at the same time both passed a check-then-close and
+	// the second panicked on a closed channel.
+	c.closeOnce.Do(func() { close(c.stopCh) })
 	if c.cache != nil {
 		c.cache.Purge()
 	}

@@ -713,7 +713,11 @@ func parseStepBlock(block *hcl.Block, ctx *hcl.EvalContext) (*flow.StepConfig, e
 	// are captured dynamically into ConnectorParams.
 	schema := &hcl.BodySchema{
 		Attributes: []hcl.AttributeSchema{
-			{Name: "connector", Required: true},
+			{Name: "connector"},
+			{Name: "flow"},
+			{Name: "for_each"},
+			{Name: "input"},
+			{Name: "concurrency"},
 			{Name: "when"},
 			{Name: "timeout"},
 			{Name: "on_error"},
@@ -727,6 +731,16 @@ func parseStepBlock(block *hcl.Block, ctx *hcl.EvalContext) (*flow.StepConfig, e
 		return nil, fmt.Errorf("step block content error: %s", diags.Error())
 	}
 
+	// A step calls a connector or a flow (#147): one of them, never both.
+	_, hasConnector := content.Attributes["connector"]
+	_, hasFlow := content.Attributes["flow"]
+	switch {
+	case hasConnector && hasFlow:
+		return nil, fmt.Errorf("step %q: set connector or flow, not both", block.Labels[0])
+	case !hasConnector && !hasFlow:
+		return nil, fmt.Errorf("step %q: set connector (the connector to call) or flow (the flow to call)", block.Labels[0])
+	}
+
 	step := &flow.StepConfig{
 		Name:            block.Labels[0],
 		ConnectorParams: make(map[string]interface{}),
@@ -738,6 +752,47 @@ func parseStepBlock(block *hcl.Block, ctx *hcl.EvalContext) (*flow.StepConfig, e
 			return nil, fmt.Errorf("step connector error: %s", diags.Error())
 		}
 		step.Connector = parseConnectorReference(stringOrEmpty(val))
+	}
+
+	if attr, ok := content.Attributes["flow"]; ok {
+		val, diags := attr.Expr.Value(ctx)
+		if diags.HasErrors() {
+			return nil, fmt.Errorf("step flow error: %s", diags.Error())
+		}
+		step.Flow = stringOrEmpty(val)
+	}
+
+	if attr, ok := content.Attributes["for_each"]; ok {
+		val, diags := attr.Expr.Value(ctx)
+		if diags.HasErrors() {
+			return nil, fmt.Errorf("step for_each error: %s", diags.Error())
+		}
+		step.ForEach = stringOrEmpty(val)
+	}
+
+	if attr, ok := content.Attributes["input"]; ok {
+		val, diags := attr.Expr.Value(ctx)
+		if diags.HasErrors() {
+			return nil, fmt.Errorf("step input error: %s", diags.Error())
+		}
+		values, isMap := ctyValueToInterface(val).(map[string]interface{})
+		if !isMap {
+			return nil, fmt.Errorf("step %q: input must be a map of the called flow's input fields", block.Labels[0])
+		}
+		step.Input = values
+	}
+
+	if attr, ok := content.Attributes["concurrency"]; ok {
+		val, diags := attr.Expr.Value(ctx)
+		if diags.HasErrors() {
+			return nil, fmt.Errorf("step concurrency error: %s", diags.Error())
+		}
+		// A whole number comes back as int64; anything else is not one.
+		n, isNumber := ctyValueToInterface(val).(int64)
+		if !isNumber || n < 1 {
+			return nil, fmt.Errorf("step %q: concurrency must be a whole number of at least 1", block.Labels[0])
+		}
+		step.Concurrency = int(n)
 	}
 
 	if attr, ok := content.Attributes["when"]; ok {
@@ -796,6 +851,19 @@ func parseStepBlock(block *hcl.Block, ctx *hcl.EvalContext) (*flow.StepConfig, e
 	if body, ok := remain.(*hclsyntax.Body); ok {
 		for _, nested := range body.Blocks {
 			switch nested.Type {
+			case "input":
+				// The called flow's input written as a block.
+				if step.Input != nil {
+					continue
+				}
+				values, err := parseParamsBlock(nested.AsHCLBlock(), ctx)
+				if err != nil {
+					return nil, fmt.Errorf("step input error: %w", err)
+				}
+				step.Input = make(map[string]interface{}, len(values))
+				for key, value := range values {
+					step.Input[key] = value
+				}
 			case "params", "body", "headers":
 				values, err := parseParamsBlock(nested.AsHCLBlock(), ctx)
 				if err != nil {

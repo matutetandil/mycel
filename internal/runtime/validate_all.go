@@ -43,7 +43,9 @@ func Checks(config *parser.Configuration, reg *schema.Registry) []Check {
 		{"duration", ValidateFlowDurations(config)},
 		// Three words are implemented for a step's on_error and anything else
 		// fails the flow, which is the opposite of what most of them read as.
-		{"step", ValidateStepErrorHandling(config)},
+		// And a step that calls a flow: one that does not exist, or carrying
+		// attributes only the other kind of step reads.
+		{"step", append(ValidateStepErrorHandling(config), ValidateFlowSteps(config)...)},
 		// A type a flow validates against, and a flow an aspect invokes: the
 		// first is a 500 on the first request, the second a warning per
 		// message and an aspect that does nothing.
