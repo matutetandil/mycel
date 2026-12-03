@@ -1,8 +1,10 @@
 package graphql
 
 import (
+	"errors"
 	"net/http"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -70,6 +72,11 @@ func TestAMessageOver512KBClosesTheSubscriptionConnection(t *testing.T) {
 		"type":    "connection_init",
 		"payload": map[string]interface{}{"token": strings.Repeat("x", 600*1024)},
 	}); err != nil {
+		// The server may close while the payload is still being written; a
+		// write cut short by the peer hanging up is the outcome under test.
+		if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
+			return
+		}
 		t.Fatal(err)
 	}
 
