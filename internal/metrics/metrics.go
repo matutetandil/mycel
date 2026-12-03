@@ -40,6 +40,9 @@ type Registry struct {
 	FlowErrors     *prometheus.CounterVec
 
 	FlowDrops *prometheus.CounterVec
+	// StepErrorsAbsorbed counts step failures that on_error = "skip" or
+	// "default" turned into a value instead of failing the flow.
+	StepErrorsAbsorbed *prometheus.CounterVec
 
 	// FlowStats derives fastest/slowest/average/throughput over successful
 	// executions only — see flowstats.go for why the histogram cannot.
@@ -197,6 +200,18 @@ func NewRegistry(serviceName, version, mycelVersion, environment string) *Regist
 				Help: "Messages a flow deliberately declined to process, by gate",
 			},
 			[]string{"flow", "reason"},
+		),
+		// Step failures absorbed by on_error = "skip" or "default". The flow
+		// succeeds and the step reads as empty, which is exactly why these
+		// need counting: a step failing on every request looks like one that
+		// legitimately found nothing. Labels are configuration names, so
+		// cardinality is bounded by the configuration.
+		StepErrorsAbsorbed: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "mycel_step_errors_skipped_total",
+				Help: "Step failures absorbed by on_error = skip or default instead of failing the flow",
+			},
+			[]string{"flow", "step", "connector", "on_error"},
 		),
 		FlowStats: NewFlowStats(),
 
@@ -470,6 +485,7 @@ func NewRegistry(serviceName, version, mycelVersion, environment string) *Regist
 		r.ConnectorLatency,
 		r.MessagesUndispatched,
 		r.FlowDrops,
+		r.StepErrorsAbsorbed,
 		r.FlowStats,
 		r.FlowExecutions,
 		r.FlowDuration,
@@ -586,6 +602,12 @@ func (r *Registry) RecordFlowExecution(flow, status string, duration time.Durati
 // `reason` field on the corresponding log line.
 func (r *Registry) RecordFlowDrop(flow, reason string) {
 	r.FlowDrops.WithLabelValues(flow, reason).Inc()
+}
+
+// RecordStepErrorAbsorbed records a step failure that on_error turned into a
+// value. onError is "skip" or "default".
+func (r *Registry) RecordStepErrorAbsorbed(flow, step, connector, onError string) {
+	r.StepErrorsAbsorbed.WithLabelValues(flow, step, connector, onError).Inc()
 }
 
 // RecordFlowError records a flow error.

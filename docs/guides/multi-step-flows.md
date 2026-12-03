@@ -55,7 +55,7 @@ Step results are available as `step.NAME` in subsequent steps and in the transfo
 | `body` | map | no | Request body (HTTP/gRPC connectors) |
 | `when` | string | no | CEL condition — skip step if false |
 | `timeout` | string | no | Step timeout: `"5s"`, `"30s"`, `"2m"` |
-| `on_error` | string | no | `"skip"` — continue flow if step fails |
+| `on_error` | string | no | `"skip"` — continue flow if step fails (the failure is logged at WARN and counted in `mycel_step_errors_skipped_total`) |
 | `default` | any | no | Value to use when step is skipped or fails |
 | `format` | string | no | Data format for this step (`json`, `xml`) |
 

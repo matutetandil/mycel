@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `sse`, `websocket` and `soap` servers still need a port of their own. When theirs is taken by a shared listener, the error now names the connector holding it.
 - **`mycel validate` checks the ports servers listen on.** It runs the same sharing rules as startup (route collisions, host mismatch) and refuses any other server (`sse`, `websocket`, `soap`, `grpc`, `tcp`) on a port another server uses. Both used to pass validate and then fail to start. The editor underlines the connector at fault.
 
+- **`mycel_step_errors_skipped_total{flow, step, connector, on_error}`**: step failures that `on_error = "skip"` or `"default"` absorbed instead of failing the flow (#139).
+
 ### Fixed
 
 - The REST connector reference listed `port` with no default; it defaults to `3000`.
@@ -26,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The same was true of three other clients that call a server over HTTPS, and they are fixed the same way: the `soap` client, `elasticsearch` (a self-hosted cluster with security on is given a certificate signed by its own CA by default) and the outbound `webhook`.
 
   A certificate or CA that cannot be read stops the connector from starting, naming it. `insecure_skip_verify = true` is warned about once at startup. On a `graphql` server, which speaks plain HTTP, a `tls` block is still reported as not read.
+
+- **A step failure absorbed by `on_error = "skip"` or `"default"` left no trace** (#139). The step became `null` (or its `default`) and the request was logged as a normal success: no log line at any level, no metric. A step failing on every request — wrong credentials, an untrusted certificate, a malformed query — was indistinguishable from one that legitimately found nothing, and the cause only showed up after switching the step to `on_error = "fail"`. Each absorbed failure now logs one WARN line naming the flow, step, connector and error, and increments the new counter. The behaviour of the flow is unchanged: the step takes the same value it did before.
+
+  The saga executor had its own copy of `skip`, silent the same way; a skipped saga step is now logged and counted too (flow label `saga:<name>`). The guide described `skip` as "silently skipped"; it no longer is, and the guide says so.
 
 
 ## [3.12.1] - 2026-12-02
