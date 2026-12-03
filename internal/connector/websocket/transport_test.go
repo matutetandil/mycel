@@ -2,9 +2,11 @@ package websocket
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -142,7 +144,16 @@ func TestMessagesOver512KBCloseTheConnection(t *testing.T) {
 	defer ws.Close()
 
 	blob := strings.Repeat("x", 600*1024)
-	sendMsg(t, ws, map[string]interface{}{"type": "message", "data": blob})
+	// The server closes as soon as the frame header announces more than it
+	// accepts, which can be while this side is still writing the payload: a
+	// write that fails because the peer hung up is the outcome under test,
+	// not a failure to send it.
+	if err := ws.WriteJSON(map[string]interface{}{"type": "message", "data": blob}); err != nil {
+		if closedByPeer(err) {
+			return
+		}
+		t.Fatalf("failed to send message: %v", err)
+	}
 
 	if _, closed := readUntilClosed(ws, 2*time.Second); !closed {
 		t.Fatal("a 600KB message did not close the connection")
@@ -193,4 +204,10 @@ func TestPongTimeoutShorterThanThePingIntervalStillDropsASilentClient(t *testing
 	if lived < 200*time.Millisecond {
 		t.Fatalf("dropped after %v, before the first ping was even sent", lived)
 	}
+}
+
+// closedByPeer reports whether a write failed because the other side had
+// already closed the connection.
+func closedByPeer(err error) bool {
+	return errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
 }
