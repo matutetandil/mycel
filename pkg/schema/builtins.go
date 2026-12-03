@@ -173,11 +173,17 @@ func AcceptSchema() Block {
 func StepSchema() Block {
 	return Block{
 		Type:   "step",
-		Doc:    "Intermediate connector call — results available as step.<name>.* in transform",
+		Doc:    "Intermediate call to a connector or another flow — results available as step.<name>.* in transform",
 		Labels: 1,
 		Open:   true, // accepts connector-specific params
+		// The parser refuses a step with both or neither.
+		RequiredOneOf: [][]string{{"connector", "flow"}},
 		Attrs: []Attr{
-			{Name: "connector", Doc: "Connector to call", Type: TypeString, Required: true, Ref: RefConnector},
+			{Name: "connector", Doc: "Connector to call", Type: TypeString, Ref: RefConnector},
+			{Name: "flow", Doc: "Flow to call instead of a connector; it runs as if requested directly, its answer is step.<name>", Type: TypeString, Ref: RefFlow},
+			{Name: "for_each", Doc: "CEL list: call the flow once per element (each, each_index in scope); step.<name> is the answers in input order", Type: TypeString},
+			{Name: "input", Doc: "The called flow's input, as CEL expressions (input, step, each, each_index in scope)", Type: TypeMap},
+			{Name: "concurrency", Doc: "How many for_each elements run at once (default 1)", Type: TypeNumber},
 			{Name: "operation", Doc: "Operation to execute", Type: TypeString},
 			{Name: "target", Doc: "Target resource", Type: TypeString},
 			{Name: "query", Doc: "SQL query", Type: TypeString},

@@ -197,6 +197,19 @@ type FlowHandler struct {
 	// reused across deliveries.
 	txEvalMu sync.Mutex
 	txEvals  map[*flow.TransactionConfig]*transform.CELTransformer
+
+	// transformerMu guards what a handler creates or resolves on first use
+	// and keeps: Transformer, Validator and CacheConnector. Concurrent first
+	// requests to a flow used to race on each of them.
+	transformerMu sync.Mutex
+
+	// Flows is the registry a step with `flow = ...` calls into (#147).
+	Flows *FlowRegistry
+
+	// The CEL environment flow steps evaluate in, built on first use.
+	flowStepEvalOnce sync.Once
+	flowStepEval     *transform.CELTransformer
+	flowStepEvalErr  error
 }
 
 // FilteredResult is returned when a request is filtered out by the from.filter expression.
@@ -874,13 +887,8 @@ func (h *FlowHandler) evaluateFilter(ctx context.Context, input map[string]inter
 	}
 
 	// Initialize transformer if needed
-	if h.Transformer == nil {
-		var err error
-		celOptions := transform.CreateWASMFunctionOptions(h.FunctionsRegistry)
-		h.Transformer, err = transform.NewCELTransformerWithOptions(celOptions...)
-		if err != nil {
-			return false, fmt.Errorf("failed to create CEL transformer: %w", err)
-		}
+	if err := h.ensureTransformer(); err != nil {
+		return false, err
 	}
 
 	// Build context for filter evaluation
@@ -899,13 +907,8 @@ func (h *FlowHandler) evaluateAccept(ctx context.Context, input map[string]inter
 	}
 
 	// Initialize transformer if needed
-	if h.Transformer == nil {
-		var err error
-		celOptions := transform.CreateWASMFunctionOptions(h.FunctionsRegistry)
-		h.Transformer, err = transform.NewCELTransformerWithOptions(celOptions...)
-		if err != nil {
-			return false, fmt.Errorf("failed to create CEL transformer: %w", err)
-		}
+	if err := h.ensureTransformer(); err != nil {
+		return false, err
 	}
 
 	data := map[string]interface{}{
@@ -947,13 +950,8 @@ func (h *FlowHandler) evaluateIDField(ctx context.Context, input map[string]inte
 	}
 
 	// Initialize transformer if needed
-	if h.Transformer == nil {
-		var err error
-		celOptions := transform.CreateWASMFunctionOptions(h.FunctionsRegistry)
-		h.Transformer, err = transform.NewCELTransformerWithOptions(celOptions...)
-		if err != nil {
-			return "", fmt.Errorf("failed to create CEL transformer: %w", err)
-		}
+	if err := h.ensureTransformer(); err != nil {
+		return "", err
 	}
 
 	// The message itself, not wrapped: EvaluateExpression binds what it is
@@ -1150,13 +1148,8 @@ func (h *FlowHandler) storeIdempotencyResult(ctx context.Context, input map[stri
 
 // evaluateIdempotencyKey evaluates the CEL expression for the idempotency key.
 func (h *FlowHandler) evaluateIdempotencyKey(ctx context.Context, input map[string]interface{}) (string, error) {
-	if h.Transformer == nil {
-		var err error
-		celOptions := transform.CreateWASMFunctionOptions(h.FunctionsRegistry)
-		h.Transformer, err = transform.NewCELTransformerWithOptions(celOptions...)
-		if err != nil {
-			return "", fmt.Errorf("failed to create CEL transformer: %w", err)
-		}
+	if err := h.ensureTransformer(); err != nil {
+		return "", err
 	}
 
 	result, err := h.Transformer.EvaluateExpression(ctx, input, nil, h.Config.Idempotency.Key)
@@ -1778,13 +1771,8 @@ func (h *FlowHandler) shouldCoordinateWait(ctx context.Context, input map[string
 	if when == "" {
 		return true, nil
 	}
-	if h.Transformer == nil {
-		var err error
-		celOptions := transform.CreateWASMFunctionOptions(h.FunctionsRegistry)
-		h.Transformer, err = transform.NewCELTransformerWithOptions(celOptions...)
-		if err != nil {
-			return false, fmt.Errorf("failed to create CEL transformer: %w", err)
-		}
+	if err := h.ensureTransformer(); err != nil {
+		return false, err
 	}
 	data := map[string]interface{}{"input": input}
 	return h.Transformer.EvaluateCondition(ctx, data, when)
@@ -2258,13 +2246,8 @@ func (h *FlowHandler) executeBatch(ctx context.Context, input map[string]interfa
 	}
 
 	// Initialize transformer if needed
-	if h.Transformer == nil {
-		celOptions := transform.CreateWASMFunctionOptions(h.FunctionsRegistry)
-		t, err := transform.NewCELTransformerWithOptions(celOptions...)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create CEL transformer: %w", err)
-		}
-		h.Transformer = t
+	if err := h.ensureTransformer(); err != nil {
+		return nil, err
 	}
 
 	// Evaluate params if present
@@ -3934,13 +3917,8 @@ func (h *FlowHandler) absorbStepError(ctx context.Context, step *flow.StepConfig
 func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]interface{}) (map[string]interface{}, error) {
 
 	// Initialize CEL transformer if needed (for evaluating step params and conditions)
-	if h.Transformer == nil {
-		var err error
-		celOptions := transform.CreateWASMFunctionOptions(h.FunctionsRegistry)
-		h.Transformer, err = transform.NewCELTransformerWithOptions(celOptions...)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create CEL transformer: %w", err)
-		}
+	if err := h.ensureTransformer(); err != nil {
+		return nil, err
 	}
 
 	stepResults := make(map[string]interface{})
@@ -3989,6 +3967,20 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 				}
 				continue
 			}
+		}
+
+		// A step that calls a flow rather than a connector (#147).
+		if step.Flow != "" {
+			value, err := h.runFlowStep(ctx, step, input, stepResults)
+			if err != nil {
+				if absorbed, ok := h.absorbStepError(ctx, step, "flow call failed", err); ok {
+					stepResults[step.Name] = absorbed
+					continue
+				}
+				return nil, fmt.Errorf("step %s: flow %s: %w", step.Name, step.Flow, err)
+			}
+			stepResults[step.Name] = value
+			continue
 		}
 
 		// Get the connector for this step
@@ -4329,13 +4321,8 @@ func stepResultsFrom(ctx context.Context) map[string]interface{} {
 // Available variables: input (original request), output (destination result).
 func (h *FlowHandler) applyResponseTransform(ctx context.Context, input map[string]interface{}, result interface{}) (interface{}, error) {
 	// Initialize CEL transformer if needed
-	if h.Transformer == nil {
-		var err error
-		celOptions := transform.CreateWASMFunctionOptions(h.FunctionsRegistry)
-		h.Transformer, err = transform.NewCELTransformerWithOptions(celOptions...)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create CEL transformer: %w", err)
-		}
+	if err := h.ensureTransformer(); err != nil {
+		return nil, err
 	}
 
 	// Build rules from response config
@@ -4514,6 +4501,11 @@ func (h *FlowHandler) resolveValidatorRefs(schema *validate.TypeSchema) {
 	if h.ValidatorRegistry == nil {
 		return
 	}
+	// A type schema is shared by every flow that names it, and this appends
+	// to its fields; concurrent requests did it at once. Every validation
+	// calls this first, so the lock also orders the reads that follow.
+	validatorRefsMu.Lock()
+	defer validatorRefsMu.Unlock()
 	for i := range schema.Fields {
 		field := &schema.Fields[i]
 		if field.ValidatorRef == "" {
@@ -4555,10 +4547,7 @@ func (h *FlowHandler) validateInput(ctx context.Context, input map[string]interf
 		return fmt.Errorf("type schema not found: %s", h.Config.Validate.Input)
 	}
 
-	// Initialize validator if needed
-	if h.Validator == nil {
-		h.Validator = validate.NewTypeValidator(validate.NewConstraintRegistry())
-	}
+	h.ensureValidator()
 
 	// Resolve custom validator references on fields
 	h.resolveValidatorRefs(schema)
@@ -4589,10 +4578,7 @@ func (h *FlowHandler) validateOutput(ctx context.Context, output map[string]inte
 		return fmt.Errorf("output type schema not found: %s", h.Config.Validate.Output)
 	}
 
-	// Initialize validator if needed
-	if h.Validator == nil {
-		h.Validator = validate.NewTypeValidator(validate.NewConstraintRegistry())
-	}
+	h.ensureValidator()
 
 	// Resolve custom validator references on fields
 	h.resolveValidatorRefs(schema)
@@ -4672,12 +4658,8 @@ func (h *FlowHandler) executeStateTransition(ctx context.Context, input map[stri
 	st := h.Config.StateTransition
 
 	// Initialize transformer if needed
-	if h.Transformer == nil {
-		var err error
-		h.Transformer, err = transform.NewCELTransformer()
-		if err != nil {
-			return nil, fmt.Errorf("failed to create CEL transformer: %w", err)
-		}
+	if err := h.ensureTransformer(); err != nil {
+		return nil, err
 	}
 
 	// Evaluate ID expression
@@ -5043,6 +5025,10 @@ func (h *FlowHandler) cacheMetricName() string {
 
 // getCacheConnector returns the cache connector for this flow.
 func (h *FlowHandler) getCacheConnector() cache.Cache {
+	// Resolved once and kept, so concurrent requests take the lock.
+	h.transformerMu.Lock()
+	defer h.transformerMu.Unlock()
+
 	// If already resolved, return it
 	if h.CacheConnector != nil {
 		return h.CacheConnector
@@ -5074,6 +5060,20 @@ func (h *FlowHandler) getCacheConnector() cache.Cache {
 	h.CacheConnector = cache.GetCache(conn)
 	return h.CacheConnector
 }
+
+// ensureValidator creates the type validator on first use, safely from
+// concurrent requests.
+func (h *FlowHandler) ensureValidator() {
+	h.transformerMu.Lock()
+	defer h.transformerMu.Unlock()
+	if h.Validator == nil {
+		h.Validator = validate.NewTypeValidator(validate.NewConstraintRegistry())
+	}
+}
+
+// validatorRefsMu guards resolveValidatorRefs, which writes to type schemas
+// shared across flows.
+var validatorRefsMu sync.Mutex
 
 // getCacheTTL returns the TTL for cache entries.
 func (h *FlowHandler) getCacheTTL() time.Duration {

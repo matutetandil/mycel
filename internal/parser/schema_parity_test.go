@@ -198,6 +198,11 @@ func skipAttrForParity(blockType, attr string) bool {
 	if blockType == "action" && attr == "flow" {
 		return true
 	}
+	// So does a step (#147), and the parser refuses both the same way. The
+	// flow side is parsed by the end-to-end tests of flow steps.
+	if blockType == "step" && attr == "flow" {
+		return true
+	}
 
 	// A cache key is a template or an expression, never both: the parser
 	// refuses a block with `key` and `key_from` together.
