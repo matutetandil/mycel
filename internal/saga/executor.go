@@ -3,9 +3,11 @@ package saga
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/matutetandil/mycel/v3/internal/connector"
+	"github.com/matutetandil/mycel/v3/internal/metrics"
 	"github.com/matutetandil/mycel/v3/internal/transform"
 )
 
@@ -50,6 +52,21 @@ func (e *Executor) Execute(ctx context.Context, config *Config, input map[string
 		stepResult, err := e.executeAction(ctx, step.Action, input, result.Steps)
 		if err != nil {
 			if step.OnError == "skip" {
+				// The saga carries on, which is the point of skip, and the
+				// failure is said and counted: it was dropped without a
+				// trace, so a step failing every time looked like one that
+				// returned nothing (#139).
+				connectorName := ""
+				if step.Action != nil {
+					connectorName = step.Action.Connector
+				}
+				slog.WarnContext(ctx, "saga step failed; on_error let the saga continue",
+					"saga", config.Name,
+					"step", step.Name,
+					"connector", connectorName,
+					"on_error", step.OnError,
+					"error", err.Error())
+				metrics.Default().RecordStepErrorAbsorbed("saga:"+config.Name, step.Name, connectorName, step.OnError)
 				result.Steps[step.Name] = nil
 				continue
 			}

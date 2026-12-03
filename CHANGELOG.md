@@ -7,11 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A `rest` connector and a `graphql` server can share a port** (#137). Each HTTP server connector used to open its own listener, so declaring both on one port failed at startup with "address already in use". Replacing a service that serves a GraphQL subgraph and a few operational REST routes on one address therefore meant moving the REST routes elsewhere and reconfiguring every caller. Connectors that declare the same port now share one listener, and so do two `rest` connectors.
+  - Each connector keeps its own CORS, auth, rate limiting and timeouts.
+  - Two connectors serving the same path, or paths the router cannot tell apart, are refused at startup with both connectors, the path and the port named. So are connectors that bind different hosts on one port.
+  - Built-in endpoints (`/health*`, `/metrics`, the playground, auth endpoints) never collide: a flow on the path wins, and otherwise the first connector keeps it. The REST `/health`, which runs the health checks, is preferred over the GraphQL server's, which only answers "ok".
+  - A path nobody serves is answered by the connector that opened the port, and a port with a single connector behaves exactly as before.
+  - `sse`, `websocket` and `soap` servers still need a port of their own. When theirs is taken by a shared listener, the error now names the connector holding it.
+- **`mycel validate` checks the ports servers listen on.** It runs the same sharing rules as startup (route collisions, host mismatch) and refuses any other server (`sse`, `websocket`, `soap`, `grpc`, `tcp`) on a port another server uses. Both used to pass validate and then fail to start. The editor underlines the connector at fault.
+
+- **`mycel_step_errors_skipped_total{flow, step, connector, on_error}`**: step failures that `on_error = "skip"` or `"default"` absorbed instead of failing the flow (#139).
+
 ### Fixed
+
+- The REST connector reference listed `port` with no default; it defaults to `3000`.
+
+- **The `tls` block on HTTPS clients was parsed and never read** (#138). A `graphql` client could not trust a private CA, present a client certificate or skip verification: every call to an endpoint signed by an internal CA failed with "certificate signed by unknown authority". Startup warned that the setting was not read, and the only workaround was `SSL_CERT_FILE`, which changes the trust of every outgoing connection the service makes. The GraphQL client now honours the shared block (`ca_cert`, `cert`/`key`, `insecure_skip_verify`, `enabled`) for queries, mutations, the OAuth2 token request and the subscription connection.
+
+  The same was true of three other clients that call a server over HTTPS, and they are fixed the same way: the `soap` client, `elasticsearch` (a self-hosted cluster with security on is given a certificate signed by its own CA by default) and the outbound `webhook`.
+
+  A certificate or CA that cannot be read stops the connector from starting, naming it. `insecure_skip_verify = true` is warned about once at startup. On a `graphql` server, which speaks plain HTTP, a `tls` block is still reported as not read.
+
+- **A step failure absorbed by `on_error = "skip"` or `"default"` left no trace** (#139). The step became `null` (or its `default`) and the request was logged as a normal success: no log line at any level, no metric. A step failing on every request — wrong credentials, an untrusted certificate, a malformed query — was indistinguishable from one that legitimately found nothing, and the cause only showed up after switching the step to `on_error = "fail"`. Each absorbed failure now logs one WARN line naming the flow, step, connector and error, and increments the new counter. The behaviour of the flow is unchanged: the step takes the same value it did before.
+
+  The saga executor had its own copy of `skip`, silent the same way; a skipped saga step is now logged and counted too (flow label `saga:<name>`). The guide described `skip` as "silently skipped"; it no longer is, and the guide says so.
 
 - **`mycel validate` accepted `query` where nothing runs SQL** (#140). A step written `query = "query Q($id: ID!) { ... }"` against a `graphql` client passed validation and was then handed over as raw SQL with no target: the client, which executes the target, posted an empty document and the server answered `Syntax Error: Unexpected <EOF>`. On an `http` client, a MongoDB connector or any other connector that does not run SQL, the attribute was dropped and the step or destination did something else. `query` on a step, a `to` (single or one of several) or a `coordinate` preflight is now refused unless the connector runs SQL (`postgres`, `mysql`, `sqlite`). The message names the flow, the block, the connector and its type, and says what to write instead: `operation` for a GraphQL or HTTP client, `target` and `query_filter` for MongoDB. A `profiled` connector, whose backend is chosen at run time, is not checked.
 
   The GraphQL connector page now shows a step calling the client: the document in `operation`, its variables in `params`, headers per request, and the answer read from `step.<name>`. The example runs as a test.
+
 
 ## [3.12.1] - 2026-12-02
 

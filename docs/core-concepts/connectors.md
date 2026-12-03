@@ -458,8 +458,10 @@ See the [profiles example](https://github.com/matutetandil/mycel/tree/main/examp
 
 ## TLS
 
-Connectors that speak TLS — `http`, `grpc`, `tcp`, `mq` and `mqtt` — configure it
-with the same block and the same attribute names.
+Connectors that speak TLS — `http`, `grpc`, `tcp`, `mq` and `mqtt`, and the
+clients that call a server over HTTPS: `graphql` (client driver), `soap` (with an
+`endpoint`), `elasticsearch` and the outbound `webhook` — configure it with the
+same block and the same attribute names.
 
 ```hcl
 connector "payments" {
