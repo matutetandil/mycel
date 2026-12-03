@@ -3,6 +3,7 @@ package graphql
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -67,7 +68,8 @@ func NewClient(name string, config *ClientConfig, logger *slog.Logger) *ClientCo
 		logger:   logger,
 		handlers: make(map[string]HandlerFunc),
 		client: &http.Client{
-			Timeout: config.Timeout,
+			Timeout:   config.Timeout,
+			Transport: connector.TLSTransport(config.TLS),
 		},
 	}
 }
@@ -86,6 +88,13 @@ func (c *ClientConnector) Type() string {
 func (c *ClientConnector) Connect(ctx context.Context) error {
 	if c.config.Endpoint == "" {
 		return fmt.Errorf("graphql client requires endpoint")
+	}
+	// Said once, at startup, where it is hard to miss — the same warning the
+	// http client gives.
+	if c.config.TLS != nil && c.config.TLS.InsecureSkipVerify {
+		c.logger.Warn("TLS verification disabled for GraphQL client — never use in production",
+			"connector", c.name,
+			"endpoint", c.config.Endpoint)
 	}
 	return nil
 }
@@ -575,7 +584,7 @@ func (c *ClientConnector) runSubscription(ctx context.Context, topic, query stri
 	}
 
 	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
-		HTTPClient:   subscriptionHTTPClient(c.config.Timeout),
+		HTTPClient:   subscriptionHTTPClient(c.config.Timeout, c.config.TLS),
 		HTTPHeader:   reqHeader,
 		Subprotocols: []string{"graphql-transport-ws"},
 	})
@@ -672,9 +681,15 @@ func (c *ClientConnector) runSubscription(ctx context.Context, topic, query stri
 // handshake only. It ignores HTTP(S)_PROXY, as the WebSocket client this
 // replaced did, so a deployment that routed queries through a proxy and
 // subscriptions directly keeps doing exactly that.
-func subscriptionHTTPClient(timeout time.Duration) *http.Client {
+//
+// It carries the connector's TLS settings: a subscription to an endpoint signed
+// by a private CA needs that CA as much as a query to it does.
+func subscriptionHTTPClient(timeout time.Duration, tlsCfg *tls.Config) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
+	if tlsCfg != nil {
+		transport.TLSClientConfig = tlsCfg.Clone()
+	}
 	return &http.Client{Timeout: timeout, Transport: transport}
 }
 

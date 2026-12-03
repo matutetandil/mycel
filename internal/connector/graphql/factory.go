@@ -118,6 +118,17 @@ func (f *Factory) createServer(cfg *connector.Config) (*ServerConnector, error) 
 		}
 	}
 
+	// The tls block belongs to the client half. The server speaks plain HTTP
+	// (TLS is terminated in front of it), and the block is shared by both in
+	// the schema, so nothing else would say it is not read here.
+	if _, written := cfg.Properties["tls"]; written {
+		f.logger.Warn("a connector was given a setting it does not read",
+			"connector", cfg.Name,
+			"type", "graphql",
+			"attribute", "tls",
+			"detail", "a graphql server speaks plain HTTP; terminate TLS in front of it. The tls block configures the client driver")
+	}
+
 	server := NewServer(cfg.Name, config, f.logger)
 	server.environment = cfg.Environment
 	return server, nil
@@ -172,6 +183,17 @@ func (f *Factory) createClient(cfg *connector.Config) (*ClientConnector, error) 
 			ConnectionTimeout: getDuration(subsCfg, "connection_timeout", 60*time.Second),
 		}
 	}
+
+	// The shared tls block: a private CA, a client certificate, or skipping
+	// verification in development. It was parsed and never read, so a client
+	// calling an endpoint signed by an internal CA failed on every request
+	// with "certificate signed by unknown authority", and the only way round
+	// it was a process-wide trust bundle.
+	tlsCfg, err := connector.ClientTLS(cfg.Properties)
+	if err != nil {
+		return nil, fmt.Errorf("graphql client %q: %w", cfg.Name, err)
+	}
+	config.TLS = tlsCfg
 
 	return NewClient(cfg.Name, config, f.logger), nil
 }
