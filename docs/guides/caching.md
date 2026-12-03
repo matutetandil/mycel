@@ -121,6 +121,20 @@ The same filter set is the same key, and two different sets cannot collide. The 
 
 `join`, `as_list` and `hash_sha256` are the functions this usually needs; the order of the list is the order of the key, so sort it upstream if two orderings of the same set should hit one entry.
 
+### GraphQL: one answer per selection
+
+A GraphQL request's answer is computed for what it selected. Steps whose output no requested field uses are skipped, and a read asks the database only for the requested columns. That answer is complete for its request and partial for any other, so a GraphQL request does not share an entry with a request that selected different fields:
+
+- The entry lives under the key the flow defines — `key`, `key_from` or the default — and holds **one answer per selection**: a Redis hash (one field per selection), or the memory driver's equivalent.
+- A request whose selection was never stored is a miss and computes. Two requests with the same selection share the answer.
+- **Invalidation works on the key, as for any flow.** `after { invalidate { keys = [...] } }` deletes the key and every selection of that entity goes with it, without a pattern or a `SCAN`.
+- The TTL is set when the key is created. An answer stored later for another selection does not extend it, so nothing is served past the `ttl` it was stored with.
+- The default key leaves the selection out: `get_item:id=1`, not one key per selection.
+
+Requests that carry no selection — REST, queues, everything that is not a GraphQL field — store a plain value, as before. An aspect's `cache {}` block follows the same rules.
+
+> Before 3.13.0 a GraphQL flow with `key` or `key_from` cached the first request's answer for every selection, so a later request for more fields was served nulls for them; and the default key embedded the selection, so it could not be invalidated by name. Upgrading needs no change: a plain entry left under a key is a miss and is replaced.
+
 ## Named Caches
 
 Define a named cache block to reuse cache configuration across multiple flows:
@@ -310,6 +324,8 @@ cache {
 A chain that could never be applied — one that does not start with `json`, or names a codec that does not exist — fails when the configuration is read, not on the first cache write.
 
 A named cache can carry it, so flows sharing a namespace share its format without restating it; a flow declaring its own wins.
+
+A GraphQL flow stores a hash under its key, one field per selection ([see above](#graphql-one-answer-per-selection)): a service sharing those keys reads them with `HGET`, each field encoded as `encoding` says. It does not know Mycel's field names, so in practice share the keys of flows whose source is not GraphQL.
 
 ### Knowing when the format is wrong
 

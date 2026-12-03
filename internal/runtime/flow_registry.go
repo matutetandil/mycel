@@ -2004,7 +2004,7 @@ func (h *FlowHandler) executeFlowCoreInternal(ctx context.Context, input map[str
 			return nil, err
 		}
 		if cacheKey != "" {
-			cached, hit, err := h.checkCache(ctx, cacheKey)
+			cached, hit, err := h.checkCacheFor(ctx, cacheKey, cache.Selection(input))
 			if err == nil && hit {
 				return cached, nil
 			}
@@ -2190,7 +2190,7 @@ func (h *FlowHandler) executeFlowCoreInternal(ctx context.Context, input map[str
 			return nil, err
 		}
 		if cacheKey != "" {
-			_ = h.storeInCache(ctx, cacheKey, result)
+			_ = h.storeInCacheFor(ctx, cacheKey, cache.Selection(input), result)
 		}
 	}
 
@@ -4799,8 +4799,17 @@ func (h *FlowHandler) buildCacheKey(input map[string]interface{}) string {
 		// and looked up under another, so a flow with `cache {}` and no
 		// explicit key never got a hit while still paying to store — and left
 		// one entry per iteration order behind in the cache.
+		//
+		// The selection a GraphQL resolver adds is not part of it: it used to
+		// be rendered in, in Go syntax (`__requested_fields=[name]`), which
+		// kept a narrow answer from a wide request only by making the key one
+		// nobody could write in an invalidation. The selection is accounted
+		// for by the entry instead (cache.Selection, #146).
 		names := make([]string, 0, len(input))
 		for k := range input {
+			if isInternalField(k) {
+				continue
+			}
 			names = append(names, k)
 		}
 		sort.Strings(names)
@@ -4895,12 +4904,19 @@ func (h *FlowHandler) resolveInputPath(path string, input map[string]interface{}
 
 // checkCache attempts to retrieve a value from the cache.
 func (h *FlowHandler) checkCache(ctx context.Context, key string) (interface{}, bool, error) {
+	return h.checkCacheFor(ctx, key, "")
+}
+
+// checkCacheFor looks key up as a request with this selection sees it: a
+// GraphQL request gets the answer computed for what it selected, never one
+// computed for a narrower selection (#146). See cache.Selection.
+func (h *FlowHandler) checkCacheFor(ctx context.Context, key, selection string) (interface{}, bool, error) {
 	cacheConn := h.getCacheConnector()
 	if cacheConn == nil {
 		return nil, false, nil
 	}
 
-	data, found, err := cacheConn.Get(ctx, key)
+	data, found, err := cache.GetFor(ctx, cacheConn, key, selection)
 	if err != nil || !found {
 		// A cache error is a miss as far as the flow is concerned: it falls
 		// through and does the work. Counting it as one keeps the hit rate
@@ -4969,6 +4985,11 @@ func (h *FlowHandler) cacheEncoding() []string {
 
 // storeInCache stores a value in the cache with configured TTL.
 func (h *FlowHandler) storeInCache(ctx context.Context, key string, value interface{}) error {
+	return h.storeInCacheFor(ctx, key, "", value)
+}
+
+// storeInCacheFor stores value as the answer computed for this selection.
+func (h *FlowHandler) storeInCacheFor(ctx context.Context, key, selection string, value interface{}) error {
 	cacheConn := h.getCacheConnector()
 	if cacheConn == nil {
 		return nil
@@ -4982,7 +5003,7 @@ func (h *FlowHandler) storeInCache(ctx context.Context, key string, value interf
 	// Get TTL
 	ttl := h.getCacheTTL()
 
-	return cacheConn.Set(ctx, key, data, ttl)
+	return cache.SetFor(ctx, cacheConn, key, selection, data, ttl)
 }
 
 // cacheMetricName labels the cache metrics. It is the configured storage name
