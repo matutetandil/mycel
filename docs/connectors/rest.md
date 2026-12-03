@@ -19,7 +19,7 @@ connector "api" {
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `port` | int | — | Listen port |
+| `port` | int | `3000` | Listen port. A port declared by a `graphql` server or another `rest` connector is shared: see [Sharing a port](#sharing-a-port-with-graphql-or-another-rest-connector) |
 | `cors.origins` | list | — | Allowed CORS origins |
 | `cors.methods` | list | — | Allowed HTTP methods |
 | `cors.headers` | list | — | Allowed headers |
@@ -29,6 +29,44 @@ to configure: terminate TLS in front of Mycel — an ingress, a load balancer, a
 reverse proxy — which is where certificate renewal and cipher policy already
 live in most deployments. The `tls` block below belongs to the **client**
 half, and configures how Mycel verifies the servers it calls.
+
+## Sharing a port with GraphQL or another REST connector
+
+A `rest` connector and a `graphql` server (or two `rest` connectors) that declare the same `port` share one listener. This is how a service that serves a GraphQL subgraph and a few operational REST routes on one address is replaced without moving its callers:
+
+```hcl
+connector "api" {
+  type     = "graphql"
+  driver   = "server"
+  port     = 3001
+  endpoint = "/graphql"
+}
+
+connector "ops" {
+  type = "rest"
+  port = 3001
+}
+
+flow "invalidate" {
+  from {
+    connector = "ops"
+    operation = "POST /cache/invalidate"
+  }
+  transform {
+    invalidated = "input.key"
+  }
+}
+```
+
+`POST /graphql` and `POST /cache/invalidate` are both served on port 3001.
+
+- **Each connector keeps its own settings.** CORS, auth and rate limiting apply to the routes of the connector that declares them, and so do its timeouts: the REST connector's auth does not guard `/graphql`.
+- **A route belongs to one connector.** Two connectors on one port serving the same path, or paths the router cannot tell apart, are refused by `mycel validate` and at startup, naming both connectors and the path. REST routes are matched by path, so `GET /users/:id` on one connector and `PUT /users/:id` on another sharing its port also collide: put both methods on the same connector.
+- **Built-in endpoints give way.** `/health`, `/health/live`, `/health/ready`, `/metrics`, the GraphQL playground and the auth endpoints never cause a collision: a flow on the same path wins, and between connectors the first one keeps it. A `/health` that runs the service's health checks (the REST one) is preferred over one that only answers "ok" (the GraphQL server's).
+- **A path nobody serves** is answered by the connector that opened the port, as it was before anyone joined.
+- **Connectors on one port bind the same host.** A `graphql` server with `host = "127.0.0.1"` cannot share a port with a `rest` connector, which binds every interface.
+
+Only `rest` and `graphql` server connectors share. `sse`, `websocket`, `soap`, `grpc` and `tcp` servers need a port of their own; `mycel validate` refuses one on a port another server uses, and the startup error names the connector that holds it.
 
 ## Client Configuration
 

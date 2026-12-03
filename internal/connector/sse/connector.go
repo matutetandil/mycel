@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/matutetandil/mycel/v3/internal/connector"
+	"github.com/matutetandil/mycel/v3/internal/connector/httpshare"
 )
 
 // HandlerFunc is a function that handles a flow request.
@@ -148,7 +149,7 @@ func (c *Connector) Start(ctx context.Context) error {
 	// with nothing listening.
 	listener, err := net.Listen("tcp", c.server.Addr)
 	if err != nil {
-		return fmt.Errorf("sse connector %q cannot listen on port %d: %w", c.name, c.port, err)
+		return fmt.Errorf("sse connector %q cannot listen on port %d: %w", c.name, c.port, httpshare.ExplainTaken(err, c.port))
 	}
 
 	go func() {

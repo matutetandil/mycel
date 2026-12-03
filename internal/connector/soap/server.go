@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/matutetandil/mycel/v3/internal/connector"
+	"github.com/matutetandil/mycel/v3/internal/connector/httpshare"
 	"github.com/matutetandil/mycel/v3/internal/flow"
 )
 
@@ -120,7 +121,7 @@ func (s *Server) Start(ctx context.Context) error {
 	// with nothing listening.
 	listener, err := net.Listen("tcp", s.server.Addr)
 	if err != nil {
-		return fmt.Errorf("soap server cannot listen on %s: %w", s.server.Addr, err)
+		return fmt.Errorf("soap server cannot listen on %s: %w", s.server.Addr, httpshare.ExplainTaken(err, s.port))
 	}
 
 	go func() {
