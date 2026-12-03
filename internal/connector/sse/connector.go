@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/matutetandil/mycel/v3/internal/httpserve"
 	"log/slog"
 	"net"
 	"net/http"
@@ -151,6 +152,8 @@ func (c *Connector) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("sse connector %q cannot listen on port %d: %w", c.name, c.port, httpshare.ExplainTaken(err, c.port))
 	}
+
+	listener = httpserve.DropSilentOnShutdown(c.server, listener)
 
 	go func() {
 		c.logger.Info("sse server started",

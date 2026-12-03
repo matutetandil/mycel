@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"github.com/matutetandil/mycel/v3/internal/httpserve"
 	"net"
 	"net/http"
 	"time"
@@ -84,6 +85,7 @@ func (r *Runtime) startWorkflowAPI() error {
 	}
 	r.workflowAPIServer = server
 
+	listener = httpserve.DropSilentOnShutdown(server, listener)
 	go func() {
 		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			r.logger.Error("workflow api server stopped", "error", err)

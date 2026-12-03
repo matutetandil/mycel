@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/matutetandil/mycel/v3/internal/httpserve"
 	"io"
 	"log/slog"
 	"net"
@@ -1735,6 +1736,7 @@ func (r *Runtime) startAdminServer() error {
 		Handler: mux,
 	}
 
+	listener = httpserve.DropSilentOnShutdown(r.adminServer, listener)
 	go func() {
 		if err := r.adminServer.Serve(listener); err != nil && err != http.ErrServerClosed {
 			r.logger.Error("admin server error", "error", err)

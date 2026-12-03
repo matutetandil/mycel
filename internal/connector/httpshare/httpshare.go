@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/matutetandil/mycel/v3/internal/httpserve"
 	"log/slog"
 	"net"
 	"net/http"
@@ -161,6 +162,7 @@ func Acquire(spec Spec) (*Lease, error) {
 	}
 	servers[key] = shared
 
+	listener = httpserve.DropSilentOnShutdown(shared.server, listener)
 	go func() {
 		if err := shared.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			shared.logger.Error("HTTP server error", "port", spec.Port, "error", err)

@@ -3,6 +3,7 @@ package soap
 import (
 	"context"
 	"fmt"
+	"github.com/matutetandil/mycel/v3/internal/httpserve"
 	"io"
 	"log/slog"
 	"net"
@@ -124,6 +125,7 @@ func (s *Server) Start(ctx context.Context) error {
 		return fmt.Errorf("soap server cannot listen on %s: %w", s.server.Addr, httpshare.ExplainTaken(err, s.port))
 	}
 
+	listener = httpserve.DropSilentOnShutdown(s.server, listener)
 	go func() {
 		if err := s.server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			s.logger.Error("SOAP server error", slog.Any("error", err))

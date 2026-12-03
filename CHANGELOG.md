@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Shutting down or hot-reloading an HTTP server could stall for five seconds.** `http.Server.Shutdown` counts a connection that was accepted but has not sent a byte as busy until it is five seconds old, and clients open those routinely: a browser preconnects, a load balancer keeps a warm pool, Go's own transport dials a spare. Each one held the close of the `rest`/`graphql` server, the admin server, the workflow API, `sse`, `websocket` and `soap` for five seconds, and with a shutdown timeout shorter than that the close was reported as failed (`failed to close api: context deadline exceeded`). Such connections are now closed as soon as the shutdown starts — they carry no request, so nothing is cut — while a request in flight still finishes.
+
 - The REST connector reference listed `port` with no default; it defaults to `3000`.
 
 - **The `tls` block on HTTPS clients was parsed and never read** (#138). A `graphql` client could not trust a private CA, present a client certificate or skip verification: every call to an endpoint signed by an internal CA failed with "certificate signed by unknown authority". Startup warned that the setting was not read, and the only workaround was `SSL_CERT_FILE`, which changes the trust of every outgoing connection the service makes. The GraphQL client now honours the shared block (`ca_cert`, `cert`/`key`, `insecure_skip_verify`, `enabled`) for queries, mutations, the OAuth2 token request and the subscription connection.
