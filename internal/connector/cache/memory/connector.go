@@ -18,6 +18,10 @@ import (
 type entry struct {
 	value     []byte
 	expiresAt time.Time
+
+	// fields holds the answers stored per GraphQL selection under one key
+	// (see cache.FieldCache). An entry is either a plain value or fields.
+	fields map[string][]byte
 }
 
 // isExpired checks if the entry has expired.
@@ -167,7 +171,74 @@ func (c *Connector) Get(ctx context.Context, key string) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 
+	if e.fields != nil {
+		// A key holding answers per selection has no plain value.
+		return nil, false, nil
+	}
 	return e.value, true, nil
+}
+
+// GetField retrieves the value stored under one field of a key.
+func (c *Connector) GetField(ctx context.Context, key, field string) ([]byte, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.cache == nil {
+		return nil, false, fmt.Errorf("memory cache not initialized")
+	}
+
+	fullKey := c.buildKey(key)
+	e, ok := c.cache.Get(fullKey)
+	if !ok {
+		return nil, false, nil
+	}
+	if e.isExpired() {
+		c.cache.Remove(fullKey)
+		return nil, false, nil
+	}
+	value, ok := e.fields[field]
+	if !ok {
+		return nil, false, nil
+	}
+	return value, true, nil
+}
+
+// SetField stores a value under one field of a key. The key's expiry is set
+// when it is created and not extended by later fields; a plain value under the
+// key is replaced.
+func (c *Connector) SetField(ctx context.Context, key, field string, value []byte, ttl time.Duration) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.cache == nil {
+		return fmt.Errorf("memory cache not initialized")
+	}
+
+	fullKey := c.buildKey(key)
+	valueCopy := make([]byte, len(value))
+	copy(valueCopy, value)
+
+	if e, ok := c.cache.Get(fullKey); ok && !e.isExpired() && e.fields != nil {
+		// A new map rather than a write into the shared one: readers hold no
+		// lock once GetField returns, and the entry is replaced whole.
+		fields := make(map[string][]byte, len(e.fields)+1)
+		for k, v := range e.fields {
+			fields[k] = v
+		}
+		fields[field] = valueCopy
+		c.cache.Add(fullKey, &entry{fields: fields, expiresAt: e.expiresAt})
+		return nil
+	}
+
+	if ttl == 0 && c.config.DefaultTTL > 0 {
+		ttl = c.config.DefaultTTL
+	}
+	var expiresAt time.Time
+	if ttl > 0 {
+		expiresAt = time.Now().Add(ttl)
+	}
+	c.cache.Add(fullKey, &entry{fields: map[string][]byte{field: valueCopy}, expiresAt: expiresAt})
+	return nil
 }
 
 // Set stores a value in the cache with TTL.

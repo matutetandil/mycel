@@ -190,3 +190,45 @@ func TestAStorageThatCannotCacheStillLetsTheFlowRun(t *testing.T) {
 		t.Error("invalidating against a connector that is not there was reported as done")
 	}
 }
+
+// A GraphQL request's answer depends on what it selected (#146). The aspect's
+// cache stored the first request's answer under the key and served it to the
+// next request, which had asked for more.
+func TestAnAspectsCacheKeepsAnAnswerPerSelection(t *testing.T) {
+	e, store := executorWithCache(t)
+	ctx := context.Background()
+
+	// The flow answers only what it was asked for, as a narrowed read does.
+	flow := func(ctx context.Context, input map[string]interface{}) (*connector.Result, error) {
+		row := map[string]interface{}{"name": "Widget"}
+		for _, f := range input["__requested_top_fields"].([]string) {
+			if f == "extra" {
+				row["extra"] = "EXTRA-DATA"
+			}
+		}
+		return &connector.Result{Rows: []map[string]interface{}{row}, Affected: 1}, nil
+	}
+	config := &CacheConfig{Storage: "cache", Key: "item:1", TTL: "1m"}
+	ask := func(fields ...string) map[string]interface{} {
+		res, err := e.executeCache(ctx, config, map[string]interface{}{
+			"id": "1", "__requested_fields": fields, "__requested_top_fields": fields,
+		}, flow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Rows[0]
+	}
+
+	ask("name")
+	if got := ask("name", "extra"); got["extra"] != "EXTRA-DATA" {
+		t.Fatalf("the wider selection was served the narrower answer: %v", got)
+	}
+
+	// Both selections live under the one key, so deleting it drops them.
+	if err := store.Delete(ctx, "item:1"); err != nil {
+		t.Fatal(err)
+	}
+	if store.Len() != 0 {
+		t.Errorf("%d entries survived deleting the key", store.Len())
+	}
+}

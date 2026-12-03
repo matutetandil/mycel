@@ -763,7 +763,10 @@ func (e *Executor) executeCache(ctx context.Context, cache *CacheConfig, input m
 		return next(ctx, input)
 	}
 
-	if held, found, err := store.Get(ctx, key); err == nil && found {
+	// A GraphQL request's answer depends on what it selected, so it is read
+	// and stored per selection under the key (#146), as the flow cache does.
+	selection := selectionOf(input)
+	if held, found, err := cacheGetFor(ctx, store, key, selection); err == nil && found {
 		var rows []map[string]interface{}
 		if err := json.Unmarshal(held, &rows); err == nil {
 			slog.Debug("cache hit", "key", key)
@@ -784,7 +787,7 @@ func (e *Executor) executeCache(ctx context.Context, cache *CacheConfig, input m
 			slog.Warn("cache write error", "key", key, "error", encodeErr)
 			return result, nil
 		}
-		if writeErr := store.Set(ctx, key, encoded, parseDuration(cache.TTL)); writeErr != nil {
+		if writeErr := cacheSetFor(ctx, store, key, selection, encoded, parseDuration(cache.TTL)); writeErr != nil {
 			slog.Warn("cache write error", "key", key, "error", writeErr)
 		} else {
 			slog.Debug("cache store", "key", key, "ttl", cache.TTL)
@@ -793,6 +796,14 @@ func (e *Executor) executeCache(ctx context.Context, cache *CacheConfig, input m
 
 	return result, nil
 }
+
+// The cache package's selection helpers, named here because executeCache's
+// parameter shadows the package name.
+var (
+	selectionOf = cache.Selection
+	cacheGetFor = cache.GetFor
+	cacheSetFor = cache.SetFor
+)
 
 // cacheOf looks a cache connector up by name.
 func (e *Executor) cacheOf(name string) (cache.Cache, bool) {
