@@ -840,7 +840,7 @@ step "NAME" {
   # From a JSON body this is a boolean. From a query string it is the text
   # "true" — see Input and Output.
   when      = "input.include_details == true"
-  timeout   = "5s"
+  timeout   = "5s"            # Deadline for this step's call; on_error sees it as a failure
   on_error  = "skip"
   default   = {}
 }

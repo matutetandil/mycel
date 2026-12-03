@@ -3893,6 +3893,7 @@ func (h *FlowHandler) absorbStepError(ctx context.Context, step *flow.StepConfig
 	default:
 		return nil, false
 	}
+	err = (&stepTiming{step: step, ctx: ctx}).explain(context.Background(), err)
 
 	logger := h.Logger
 	if logger == nil {
@@ -3914,7 +3915,18 @@ func (h *FlowHandler) absorbStepError(ctx context.Context, step *flow.StepConfig
 	return step.Default, true
 }
 
-func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]interface{}) (map[string]interface{}, error) {
+func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]interface{}) (_ map[string]interface{}, err error) {
+	// A step's timeout (#149) bounds its call with a deadline on the context.
+	// The failure that comes back is whatever the connector made of the
+	// cancelled context; this says which step ran out of time and after how
+	// long, on every way out of the loop.
+	parentCtx := ctx
+	var timing *stepTiming
+	defer func() {
+		if err != nil && timing != nil {
+			err = timing.explain(parentCtx, err)
+		}
+	}()
 
 	// Initialize CEL transformer if needed (for evaluating step params and conditions)
 	if err := h.ensureTransformer(); err != nil {
@@ -3927,6 +3939,7 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 	neededSteps := h.analyzeNeededSteps(input)
 
 	for _, step := range h.Config.Steps {
+		timing = nil
 		// Step optimization: skip steps whose output isn't requested
 		if neededSteps != nil && !neededSteps[step.Name] {
 			// Step not needed based on requested fields - skip it
@@ -3968,6 +3981,11 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 				continue
 			}
 		}
+
+		// From here on the step's call runs under its timeout, if it has one.
+		ctx, cancelStep := withStepTimeout(ctx, step)
+		defer cancelStep()
+		timing = &stepTiming{step: step, ctx: ctx}
 
 		// A step that calls a flow rather than a connector (#147).
 		if step.Flow != "" {
@@ -4015,7 +4033,7 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 		if err != nil {
 			return nil, err
 		}
-		ctx := connector.WithRequestHeaders(ctx, headerValues(headers))
+		ctx = connector.WithRequestHeaders(ctx, headerValues(headers))
 
 		// Execute the step based on connector type and operation
 		var result interface{}

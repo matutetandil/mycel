@@ -45,7 +45,7 @@ func Checks(config *parser.Configuration, reg *schema.Registry) []Check {
 		// fails the flow, which is the opposite of what most of them read as.
 		// And a step that calls a flow: one that does not exist, or carrying
 		// attributes only the other kind of step reads.
-		{"step", append(ValidateStepErrorHandling(config), ValidateFlowSteps(config)...)},
+		{"step", append(append(ValidateStepErrorHandling(config), ValidateFlowSteps(config)...), ValidateStepTimeouts(config)...)},
 		// A type a flow validates against, and a flow an aspect invokes: the
 		// first is a 500 on the first request, the second a warning per
 		// message and an aspect that does nothing.

@@ -167,7 +167,7 @@ transform {
 
 ### Timeout
 
-Set a maximum wait time per step:
+Set a maximum wait time per step. The step's call — to its connector, or to the flow it calls — runs with that deadline; when it runs out the call is cancelled and the step fails with `step <name> timed out after <timeout>`, which `on_error` absorbs like any other failure (logged and counted as `mycel_step_errors_skipped_total`). Without `on_error` the flow fails, and the error is classified as a timeout. The value is a duration (`500ms`, `10s`, `2m`); `mycel validate` refuses anything else. Before 3.13.0 the attribute was accepted and had no effect.
 
 ```hcl
 step "slow_service" {
