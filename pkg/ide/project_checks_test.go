@@ -288,8 +288,8 @@ func TestEveryRuntimeCheckReachesTheEditor(t *testing.T) {
 	}
 	// Written down so that a new runtime check makes someone decide whether
 	// the editor already has it, rather than the answer being silently "yes".
-	if surfaced != 9 {
-		t.Errorf("%d runtime check kinds reach the editor through the project layer, and this test knows about 9 — "+
+	if surfaced != 10 {
+		t.Errorf("%d runtime check kinds reach the editor through the project layer, and this test knows about 10 — "+
 			"a new check was added: leave it to the project layer and update this number, or add it to coveredPositionally if the editor already reports it", surfaced)
 	}
 }
@@ -354,5 +354,43 @@ flow "get_product" {
 	e.RemoveFile(flows)
 	if got := withMessage(e.DiagnoseAll(), "template"); got != nil {
 		t.Errorf("the finding survived the file being removed")
+	}
+}
+
+// A REST flow on the path the GraphQL server on the same port serves is
+// refused by validate (#137), and the editor underlines a connector it names.
+func TestARouteCollisionOnASharedPortIsFlaggedInTheEditor(t *testing.T) {
+	e, dir := project(t, map[string]string{
+		"connectors.mycel": `
+connector "api" {
+  type = "rest"
+  port = 3000
+}
+
+connector "gql" {
+  type   = "graphql"
+  driver = "server"
+  port   = 3000
+}
+`,
+		"flows.mycel": `
+flow "shadow" {
+  from {
+    connector = "api"
+    operation = "POST /graphql"
+  }
+  transform {
+    ok = "true"
+  }
+}
+`})
+	conns := filepath.Join(dir, "connectors.mycel")
+
+	d := withMessage(e.Diagnose(conns), `both serve "/graphql"`)
+	if d == nil {
+		t.Fatalf("the route collision validate refuses drew nothing in the editor: %v", messages(e.Diagnose(conns)))
+	}
+	if d.File != conns || (d.Range.Start.Line != 2 && d.Range.Start.Line != 7) {
+		t.Errorf("the finding is not on a connector block: file=%s line=%d", d.File, d.Range.Start.Line)
 	}
 }

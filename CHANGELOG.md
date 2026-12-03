@@ -7,13 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A `rest` connector and a `graphql` server can share a port** (#137). Each HTTP server connector used to open its own listener, so declaring both on one port failed at startup with "address already in use". Replacing a service that serves a GraphQL subgraph and a few operational REST routes on one address therefore meant moving the REST routes elsewhere and reconfiguring every caller. Connectors that declare the same port now share one listener, and so do two `rest` connectors.
+  - Each connector keeps its own CORS, auth, rate limiting and timeouts.
+  - Two connectors serving the same path, or paths the router cannot tell apart, are refused at startup with both connectors, the path and the port named. So are connectors that bind different hosts on one port.
+  - Built-in endpoints (`/health*`, `/metrics`, the playground, auth endpoints) never collide: a flow on the path wins, and otherwise the first connector keeps it. The REST `/health`, which runs the health checks, is preferred over the GraphQL server's, which only answers "ok".
+  - A path nobody serves is answered by the connector that opened the port, and a port with a single connector behaves exactly as before.
+  - `sse`, `websocket` and `soap` servers still need a port of their own. When theirs is taken by a shared listener, the error now names the connector holding it.
+- **`mycel validate` checks the ports servers listen on.** It runs the same sharing rules as startup (route collisions, host mismatch) and refuses any other server (`sse`, `websocket`, `soap`, `grpc`, `tcp`) on a port another server uses. Both used to pass validate and then fail to start. The editor underlines the connector at fault.
+
 ### Fixed
+
+- The REST connector reference listed `port` with no default; it defaults to `3000`.
 
 - **The `tls` block on HTTPS clients was parsed and never read** (#138). A `graphql` client could not trust a private CA, present a client certificate or skip verification: every call to an endpoint signed by an internal CA failed with "certificate signed by unknown authority". Startup warned that the setting was not read, and the only workaround was `SSL_CERT_FILE`, which changes the trust of every outgoing connection the service makes. The GraphQL client now honours the shared block (`ca_cert`, `cert`/`key`, `insecure_skip_verify`, `enabled`) for queries, mutations, the OAuth2 token request and the subscription connection.
 
   The same was true of three other clients that call a server over HTTPS, and they are fixed the same way: the `soap` client, `elasticsearch` (a self-hosted cluster with security on is given a certificate signed by its own CA by default) and the outbound `webhook`.
 
   A certificate or CA that cannot be read stops the connector from starting, naming it. `insecure_skip_verify = true` is warned about once at startup. On a `graphql` server, which speaks plain HTTP, a `tls` block is still reported as not read.
+
 
 ## [3.12.1] - 2026-12-02
 
