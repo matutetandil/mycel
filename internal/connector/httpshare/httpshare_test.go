@@ -330,3 +330,31 @@ func TestASingleConnectorGetsEveryRequestAsBefore(t *testing.T) {
 		t.Errorf("GET /anything/else = %q", body)
 	}
 }
+
+// The last connector leaving a port waited five seconds for a connection a
+// client had opened and never used — what made a shutdown or a hot reload of
+// a REST or GraphQL server stall, and a shorter shutdown timeout report the
+// close as failed.
+func TestReleasingThePortDoesNotWaitForAnUnusedConnection(t *testing.T) {
+	port := freePort(t)
+	lease, err := Acquire(Spec{Owner: "api", Type: "rest", Port: port, Handler: ownMux("api", "/x"), Routes: []string{"/x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unused, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unused.Close()
+	time.Sleep(50 * time.Millisecond)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := lease.Release(ctx); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("releasing the port took %v, waiting for a connection that sent nothing", took)
+	}
+}
