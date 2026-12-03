@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The REST connector reference listed `port` with no default; it defaults to `3000`.
 
+- **The `tls` block on HTTPS clients was parsed and never read** (#138). A `graphql` client could not trust a private CA, present a client certificate or skip verification: every call to an endpoint signed by an internal CA failed with "certificate signed by unknown authority". Startup warned that the setting was not read, and the only workaround was `SSL_CERT_FILE`, which changes the trust of every outgoing connection the service makes. The GraphQL client now honours the shared block (`ca_cert`, `cert`/`key`, `insecure_skip_verify`, `enabled`) for queries, mutations, the OAuth2 token request and the subscription connection.
+
+  The same was true of three other clients that call a server over HTTPS, and they are fixed the same way: the `soap` client, `elasticsearch` (a self-hosted cluster with security on is given a certificate signed by its own CA by default) and the outbound `webhook`.
+
+  A certificate or CA that cannot be read stops the connector from starting, naming it. `insecure_skip_verify = true` is warned about once at startup. On a `graphql` server, which speaks plain HTTP, a `tls` block is still reported as not read.
+
+
 ## [3.12.1] - 2026-12-02
 
 ### Security

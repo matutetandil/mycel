@@ -15,6 +15,9 @@ func (ElasticsearchSchema) ConnectorSchema() schema.Block {
 			{Name: "timeout", Doc: "Request timeout", Type: schema.TypeDuration},
 			{Name: "nodes", Doc: "Additional cluster node URLs", Type: schema.TypeList},
 		},
+		Children: []schema.Block{
+			clientTLSBlock("TLS settings for calling the cluster"),
+		},
 	}
 }
 

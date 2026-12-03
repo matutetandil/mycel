@@ -24,6 +24,7 @@ func (WebhookSchema) ConnectorSchema() schema.Block {
 			{Name: "trusted_proxies", Doc: "Peers whose X-Forwarded-For is believed. Without this the allow-list is decided on the peer address, since a forwarding header can be written by anyone", Type: schema.TypeList},
 		},
 		Children: []schema.Block{
+			clientTLSBlock("TLS settings for outbound delivery"),
 			{Type: "headers", Doc: "Custom HTTP headers", Open: true},
 			{Type: "retry", Doc: "Retry policy for outbound webhooks", Attrs: []schema.Attr{
 				{Name: "attempts", Doc: "Total tries, including the first", Type: schema.TypeNumber},

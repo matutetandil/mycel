@@ -2,6 +2,7 @@ package elasticsearch
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -50,7 +51,18 @@ func (f *Factory) Create(ctx context.Context, cfg *connector.Config) (connector.
 		config.Nodes = []string{"http://localhost:9200"}
 	}
 
-	return New(cfg.Name, config, f.logger), nil
+	// The shared tls block, for a cluster whose certificate is signed by its
+	// own CA — what a self-hosted cluster with security on is given by
+	// default. It was parsed and never read.
+	tlsCfg, err := connector.ClientTLS(cfg.Properties)
+	if err != nil {
+		return nil, fmt.Errorf("elasticsearch connector %q: %w", cfg.Name, err)
+	}
+	connector.WarnInsecureTLS(f.logger, tlsCfg, cfg.Name, "elasticsearch")
+
+	conn := New(cfg.Name, config, f.logger)
+	conn.client.Transport = connector.TLSTransport(tlsCfg)
+	return conn, nil
 }
 
 // parseNodes extracts the list of ES cluster nodes from properties.

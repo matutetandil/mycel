@@ -54,8 +54,16 @@ connector "external_gql" {
     enabled = true
     path    = "/subscriptions"
   }
+
+  # Optional: an endpoint signed by a private CA, or mutual TLS.
+  # Applies to queries, mutations and the subscription connection.
+  tls {
+    ca_cert = "/certs/internal-ca.pem"
+  }
 }
 ```
+
+The `tls` block is the [shared one](../core-concepts/connectors.md#tls): `ca_cert` to trust a private CA, `cert` and `key` for mutual TLS, `insecure_skip_verify` for development (warned about at startup). A certificate that cannot be read stops the service from starting. It belongs to the client: a GraphQL server speaks plain HTTP, so terminate TLS in front of it.
 
 A flow fed by a remote subscription names the fields it wants with `selection`. A field typed as an object needs one, which is any field on a server with a real schema:
 

@@ -42,6 +42,7 @@ func (GraphQLSchema) ConnectorSchema() schema.Block {
 			}},
 			{Type: "headers", Doc: "Default client headers", Open: true},
 			{Type: "auth", Doc: "Authentication", Open: true},
+			clientTLSBlock("TLS settings for the client driver (a server speaks plain HTTP: terminate TLS in front of it)"),
 		},
 	}
 }
