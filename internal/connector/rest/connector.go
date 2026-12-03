@@ -876,3 +876,11 @@ func convertPathParams(path string) string {
 
 // InboundOnly implements connector.InboundOnly: this connector listens.
 func (c *Connector) InboundOnly() bool { return true }
+
+// RoutePattern is the pattern an operation such as "GET /users/:id" is served
+// under on the connector's mux ("/users/{id}"). The method is dispatched
+// inside the handler, so two methods on one path share a pattern.
+func RoutePattern(operation string) string {
+	_, path := parseOperation(operation)
+	return convertPathParams(path)
+}

@@ -73,6 +73,10 @@ func Checks(config *parser.Configuration, reg *schema.Registry) []Check {
 		// A hook naming a flow that does not exist would otherwise surface as
 		// a line in a log during whatever the hook was meant to catch.
 		{"auth hook", ValidateAuthHooks(config)},
+		// Servers on one port: rest and graphql share a listener only if their
+		// routes do not collide, and every other server needs a port of its
+		// own. Either way the service would otherwise fail to start.
+		{"server port", ValidateServerPorts(config)},
 		// And each connector's settings against the words that connector
 		// accepts, so a misspelt auth type is caught here rather than by
 		// whoever wonders why every request comes back unauthorised.

@@ -371,3 +371,51 @@ func ownerNames(owners []*Spec) string {
 	sort.Strings(names)
 	return strings.Join(names, " and ")
 }
+
+// Check applies the sharing rules to connectors that have not started, for
+// `mycel validate`: every spec on one port must bind the same host, and their
+// routes must not collide. Handlers are not needed and are ignored. Specs on
+// port 0 are never shared and are skipped.
+func Check(specs []Spec) []error {
+	byPort := map[int][]*Spec{}
+	var ports []int
+	for i := range specs {
+		s := specs[i]
+		if s.Port == 0 {
+			continue
+		}
+		s.Handler = http.NotFoundHandler()
+		s.Logger = slog.New(slog.DiscardHandler)
+		if _, seen := byPort[s.Port]; !seen {
+			ports = append(ports, s.Port)
+		}
+		byPort[s.Port] = append(byPort[s.Port], &s)
+	}
+	sort.Ints(ports)
+
+	var errs []error
+	for _, port := range ports {
+		group := byPort[port]
+		if len(group) < 2 {
+			continue
+		}
+		first := group[0]
+		hostOK := true
+		for _, s := range group[1:] {
+			if normalizeHost(s.Host) != normalizeHost(first.Host) {
+				errs = append(errs, fmt.Errorf("%s connector %q binds %s and %s connector %q binds %s on port %d: "+
+					"connectors that share a port must bind the same host",
+					s.Type, s.Owner, describeHost(normalizeHost(s.Host)), first.Type, first.Owner,
+					describeHost(normalizeHost(first.Host)), port))
+				hostOK = false
+			}
+		}
+		if !hostOK {
+			continue
+		}
+		if _, err := buildRouter(group, port); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errs
+}

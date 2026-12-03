@@ -212,7 +212,10 @@ flow "internal_ping" {
 	}
 }
 
-func TestARESTRouteOnTheGraphQLEndpointStopsTheServiceStarting(t *testing.T) {
+func TestARESTRouteOnTheGraphQLEndpointIsRefusedBeforeStarting(t *testing.T) {
+	// The routes of every connector on the port are known from the
+	// configuration, so the collision is caught by the same checks `mycel
+	// validate` runs, before anything listens.
 	port := sharedPortFree(t)
 	admin := sharedPortFree(t)
 	config := fmt.Sprintf(`
@@ -244,9 +247,13 @@ flow "shadow" {
 }
 `, admin, port, port)
 
-	err := startShared(t, config, port)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "service.mycel"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := New(Options{ConfigDir: dir, Environment: "development"})
 	if err == nil {
-		t.Fatal("a rest flow on the graphql endpoint's path started")
+		t.Fatal("a rest flow on the graphql endpoint's path was accepted")
 	}
 	for _, want := range []string{`"api"`, `"ops"`, `"/graphql"`} {
 		if !strings.Contains(err.Error(), want) {

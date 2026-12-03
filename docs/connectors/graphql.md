@@ -32,6 +32,8 @@ connector "api" {
 }
 ```
 
+The server can share its port with `rest` connectors, so a subgraph at `/graphql` and operational REST routes can answer on one address. See [Sharing a port](rest.md#sharing-a-port-with-graphql-or-another-rest-connector) in the REST connector.
+
 ## Client Configuration
 
 ```hcl
