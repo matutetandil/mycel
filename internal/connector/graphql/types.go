@@ -3,6 +3,7 @@ package graphql
 
 import (
 	"context"
+	"crypto/tls"
 	"time"
 )
 
@@ -90,6 +91,10 @@ type ClientConfig struct {
 
 	// Subscriptions enables subscribing to an external GraphQL server's subscriptions.
 	Subscriptions *SubscriptionsConfig
+
+	// TLS is what the client trusts and presents when it calls the server,
+	// from the shared tls block. Nil means the system defaults.
+	TLS *tls.Config
 }
 
 // AuthConfig holds authentication configuration.

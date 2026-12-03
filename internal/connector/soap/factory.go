@@ -86,7 +86,18 @@ func (f *Factory) createClient(cfg *connector.Config, endpoint, soapVersion, nam
 		}
 	}
 
-	return NewClient(cfg.Name, endpoint, soapVersion, namespace, timeout, auth, headers), nil
+	// The shared tls block, for a SOAP service behind a private CA or one
+	// that asks for a client certificate — the usual case for an internal
+	// enterprise endpoint. It was parsed and never read.
+	tlsCfg, err := connector.ClientTLS(cfg.Properties)
+	if err != nil {
+		return nil, fmt.Errorf("soap client %q: %w", cfg.Name, err)
+	}
+	connector.WarnInsecureTLS(f.logger, tlsCfg, cfg.Name, "soap")
+
+	client := NewClient(cfg.Name, endpoint, soapVersion, namespace, timeout, auth, headers)
+	client.client.Transport = connector.TLSTransport(tlsCfg)
+	return client, nil
 }
 
 func (f *Factory) createServer(cfg *connector.Config, port int, soapVersion, namespace string) (*Server, error) {

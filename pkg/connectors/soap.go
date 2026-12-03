@@ -15,6 +15,7 @@ func (SOAPSchema) ConnectorSchema() schema.Block {
 			{Name: "timeout", Doc: "Request timeout", Type: schema.TypeDuration},
 		},
 		Children: []schema.Block{
+			clientTLSBlock("TLS settings for a client (endpoint set); a server speaks plain HTTP"),
 			{Type: "auth", Doc: "Authentication settings", Open: true, Attrs: []schema.Attr{
 				{Name: "type", Doc: "Auth type (basic, wsse, token)", Type: schema.TypeString},
 				{Name: "username", Doc: "Auth username", Type: schema.TypeString},

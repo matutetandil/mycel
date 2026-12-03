@@ -135,7 +135,17 @@ func (f *Factory) createOutbound(name string, config map[string]interface{}) (co
 		}
 	}
 
-	return NewOutboundConnector(name, cfg), nil
+	// The shared tls block, for a receiver behind a private CA or one that
+	// asks for a client certificate. It was parsed and never read.
+	tlsCfg, err := connector.ClientTLS(config)
+	if err != nil {
+		return nil, fmt.Errorf("webhook %q: %w", name, err)
+	}
+	connector.WarnInsecureTLS(nil, tlsCfg, name, "webhook")
+
+	conn := NewOutboundConnector(name, cfg)
+	conn.httpClient.Transport = connector.TLSTransport(tlsCfg)
+	return conn, nil
 }
 
 // Helper functions
