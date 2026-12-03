@@ -297,7 +297,13 @@ func (h *FlowHandler) computeDedupeFingerprint(ctx context.Context, input map[st
 // depend on that order. A lock or a coordinate key is evaluated before the
 // flow body runs, so on a flow with no filter, accept gate or dedupe there
 // was nothing to have created one.
+//
+// It is the one place the transformer is created, and it is safe to call from
+// concurrent requests: the first requests to a freshly started flow used to
+// race to create it, each writing the field the others were reading.
 func (h *FlowHandler) ensureTransformer() error {
+	h.transformerMu.Lock()
+	defer h.transformerMu.Unlock()
 	if h.Transformer != nil {
 		return nil
 	}

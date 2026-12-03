@@ -179,6 +179,40 @@ step "slow_service" {
 }
 ```
 
+## Calling another flow — `flow` and `for_each`
+
+A step can call another flow instead of a connector. The called flow runs as if it had been requested directly — its own `cache`, steps, `transform` and aspects — and its answer is `step.<name>`.
+
+The usual reason is a batch field next to a single-item one. Instead of a second copy of the single-item flow rewritten as set queries, the batch calls it once per element:
+
+```hcl
+flow "items_by_ids" {
+  from {
+    connector = "api"
+    operation = "Query.itemsByIds"      # itemsByIds(ids: [ID!]!): [Item!]!
+  }
+
+  step "items" {
+    flow        = "item"                 # the flow behind Query.item
+    for_each    = "input.ids"
+    input       = { id = "each", store = "input.store" }
+    concurrency = 8
+    on_error    = "skip"
+  }
+
+  transform {
+    items = "step.items"                 # one key holding the list fits a list field
+  }
+}
+```
+
+- **`for_each`** is a CEL list. The flow is called once per element, and `step.items` is the list of answers **in input order**, one per element; a duplicate input gives a duplicate answer. An absent list gives `[]`; a value that is not a list is an error. Without `for_each` the flow is called once.
+- **`input`** is the called flow's input. Its values are CEL with `input`, `step`, `each` (the element) and `each_index` in scope; a value naming none of them is used as written.
+- **`concurrency`** is how many elements run at once. The default is 1.
+- **Errors.** Without `on_error`, the first failing element fails the step and the error names its index. `on_error = "skip"` drops the failed elements, which keeps a `[Item!]!` list valid. `on_error = "default"` puts the step's `default` in their place. Each absorbed failure is logged and counted as `mycel_step_errors_skipped_total`.
+- **GraphQL selection.** A GraphQL request's selection is passed to each call. For a list field it names the element's fields — the called flow's own — so each call skips the steps it does not need, exactly as the single-item field does. Each call also uses the called flow's cache, so the batch and the single-item field share entries.
+- **Loops.** A step calling the flow it is in is refused by `mycel validate`; a loop through several flows is refused when it is called, rather than hanging.
+
 ## Enrich vs Step
 
 Both `enrich` and `step` call external services. The difference:

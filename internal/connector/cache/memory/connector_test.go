@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -332,4 +333,22 @@ func TestMatchPattern(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Two closes at the same time — what a runtime shut down twice did — both
+// passed a check-then-close and the second panicked on a closed channel.
+func TestConcurrentClosesDoNotPanic(t *testing.T) {
+	c := New("mem", &types.Config{})
+	if err := c.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = c.Close(context.Background())
+		}()
+	}
+	wg.Wait()
 }

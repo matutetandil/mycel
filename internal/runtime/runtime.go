@@ -89,6 +89,10 @@ var Version = "dev"
 
 // Runtime orchestrates the lifecycle of a Mycel service.
 type Runtime struct {
+	// Shutdown runs once; see Shutdown.
+	shutdownOnce sync.Once
+	shutdownErr  error
+
 	config            *parser.Configuration
 	connectors        *connector.Registry
 	operationResolver *connector.OperationResolver
@@ -1397,6 +1401,7 @@ func (r *Runtime) registerFlows() error {
 			ShowPayload:        r.showPayload,
 			PayloadMaxBytes:    r.payloadMaxBytes,
 			DebugServer:        r.debugServer,
+			Flows:              r.flows,
 		}
 
 		// Resolve the dedupe cache connector once at registration so the
@@ -2294,7 +2299,19 @@ func (r *Runtime) waitForShutdown(ctx context.Context) error {
 // runtime that will not exit gets killed mid-flight on every rolling update,
 // with consumers never cancelled and in-flight messages lost. Exiting late but
 // under our own control beats being killed.
+//
+// It runs once. Start shuts the runtime down when its context ends, and the
+// CLI and tests also call Shutdown when they finish, so it was run twice —
+// concurrently in the tests — closing connectors that were already closed (a
+// memory cache panicked on it) or waiting out the whole timeout on what the
+// first one had torn down. A second call waits for the first and returns its
+// result.
 func (r *Runtime) Shutdown() error {
+	r.shutdownOnce.Do(func() { r.shutdownErr = r.shutdown() })
+	return r.shutdownErr
+}
+
+func (r *Runtime) shutdown() error {
 	ctx, cancel := context.WithTimeout(context.Background(), r.shutdownTimeout)
 	defer cancel()
 

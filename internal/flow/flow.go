@@ -226,8 +226,24 @@ type StepConfig struct {
 	// Name is the step identifier (used as step.<name> in expressions).
 	Name string
 
-	// Connector is the connector to call.
+	// Connector is the connector to call. A step calls a connector or a flow.
 	Connector string
+
+	// Flow is the flow to call instead of a connector (#147). It runs as if it
+	// had been requested directly, with Input as its input.
+	Flow string
+
+	// ForEach is a CEL list: the flow is called once per element, with the
+	// element bound to `each` and its index to `each_index`, and the step's
+	// value is the list of answers in input order. Empty calls it once.
+	ForEach string
+
+	// Input is the called flow's input, as CEL expressions evaluated with
+	// input, step, each and each_index in scope.
+	Input map[string]interface{}
+
+	// Concurrency is how many elements of ForEach run at once; 0 means 1.
+	Concurrency int
 
 	// When is a CEL expression that determines if this step should execute.
 	// If empty or evaluates to true, the step executes.

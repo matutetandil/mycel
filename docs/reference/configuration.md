@@ -823,7 +823,7 @@ accept {
 
 ```hcl
 step "NAME" {
-  connector = "db"            # Required
+  connector = "db"            # Required, unless the step calls a flow (below)
   operation = "query"
   query     = "SELECT * FROM users WHERE id = ?"
   target    = "users"
@@ -845,6 +845,28 @@ step "NAME" {
   default   = {}
 }
 ```
+
+A step can call another flow instead of a connector. The called flow runs as if it had been requested directly — its own cache, steps, transform and aspects — and a GraphQL request's selection is passed on to it:
+
+```hcl
+step "NAME" {
+  flow        = "item"        # Instead of connector
+  # Optional: call the flow once per element. step.NAME is then the list of
+  # answers in input order; an absent list gives [].
+  for_each    = "input.ids"
+  # The called flow's input, as CEL. input, step, each and each_index are in
+  # scope; a value naming none of them is used as written.
+  input       = { id = "each", store = "input.store" }
+  concurrency = 8             # Elements run at once (default 1)
+  # skip drops a failed element; default puts the step's default in its
+  # place; without on_error the first failure fails the step, naming the
+  # element. Each absorbed failure is logged and counted.
+  on_error    = "skip"
+  when        = "size(input.ids) > 0"
+}
+```
+
+`mycel validate` refuses a step with both `connector` and `flow` or neither, a `flow` that no flow block declares, a step that calls the flow it is in, connector attributes (`query`, `operation`, `params`…) on a flow call, and `for_each`, `input` or `concurrency` on a connector call. A loop through several flows is refused when it is called.
 
 ### enrich block
 
