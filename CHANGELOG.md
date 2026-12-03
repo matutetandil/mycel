@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`mycel_step_errors_skipped_total{flow, step, connector, on_error}`**: step failures that `on_error = "skip"` or `"default"` absorbed instead of failing the flow (#139).
+
+### Fixed
+
+- **A step failure absorbed by `on_error = "skip"` or `"default"` left no trace** (#139). The step became `null` (or its `default`) and the request was logged as a normal success: no log line at any level, no metric. A step failing on every request — wrong credentials, an untrusted certificate, a malformed query — was indistinguishable from one that legitimately found nothing, and the cause only showed up after switching the step to `on_error = "fail"`. Each absorbed failure now logs one WARN line naming the flow, step, connector and error, and increments the new counter. The behaviour of the flow is unchanged: the step takes the same value it did before.
+
+  The saga executor had its own copy of `skip`, silent the same way; a skipped saga step is now logged and counted too (flow label `saga:<name>`). The guide described `skip` as "silently skipped"; it no longer is, and the guide says so.
+
 ## [3.12.1] - 2026-12-02
 
 ### Security

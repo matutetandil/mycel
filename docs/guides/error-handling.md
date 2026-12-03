@@ -252,8 +252,16 @@ flow "get_order_details" {
 | Value | Behavior |
 |-------|----------|
 | `"fail"` | Step failure fails the entire flow. This is the default. |
-| `"skip"` | Step is silently skipped. Downstream references to `step.<name>.*` will be empty. |
+| `"skip"` | The flow continues and the step is empty (or its `default`). Downstream references to `step.<name>.*` will be empty. |
 | `"default"` | Step returns the value from `default = { ... }` instead of failing. |
+
+A failure that `skip` or `default` absorbs is not silent: each one logs a WARN line naming the flow, the step, the connector and the error (`step failed; on_error let the flow continue`), and counts in `mycel_step_errors_skipped_total{flow, step, connector, on_error}`. A step that fails on every request — wrong credentials, an untrusted certificate, a malformed query — otherwise looks exactly like one that legitimately found nothing. A saga step with `on_error = "skip"` is logged and counted the same way, with the flow label `saga:<name>`.
+
+Alert on the counter rather than the log when failures are expected now and then:
+
+```promql
+sum by (flow, step) (rate(mycel_step_errors_skipped_total[5m])) > 0
+```
 
 ### timeout
 

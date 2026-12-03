@@ -3894,6 +3894,43 @@ func (h *FlowHandler) executeSteps(ctx context.Context, input map[string]interfa
 	return results, nil
 }
 
+// absorbStepError applies a step's on_error to a failure. It reports whether
+// the failure was absorbed and, if it was, the value the step takes instead.
+//
+// skip and default turn a failure into a value and let the flow succeed, which
+// is what they are for — optional enrichment — and is also why the failure
+// has to be visible: it left no trace at all, so a step failing on every
+// request (wrong credentials, an untrusted certificate, a malformed query) was
+// indistinguishable from one that legitimately found nothing. The flow answered
+// with empty fields and a fast, successful request log (#139).
+func (h *FlowHandler) absorbStepError(ctx context.Context, step *flow.StepConfig, stage string, err error) (interface{}, bool) {
+	switch {
+	case step.OnError == "skip":
+	case step.OnError == "default" && step.Default != nil:
+	default:
+		return nil, false
+	}
+
+	logger := h.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	flowName := ""
+	if h.Config != nil {
+		flowName = h.Config.Name
+	}
+	logger.WarnContext(ctx, "step failed; on_error let the flow continue",
+		"flow", flowName,
+		"step", step.Name,
+		"connector", step.Connector,
+		"on_error", step.OnError,
+		"stage", stage,
+		"error", err.Error())
+	metrics.Default().RecordStepErrorAbsorbed(flowName, step.Name, step.Connector, step.OnError)
+
+	return step.Default, true
+}
+
 func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]interface{}) (map[string]interface{}, error) {
 
 	// Initialize CEL transformer if needed (for evaluating step params and conditions)
@@ -3933,7 +3970,10 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 			shouldExecute, err := h.Transformer.EvaluateCondition(ctx, evalCtx, step.When)
 			if err != nil {
 				// If condition evaluation fails, skip the step (or fail based on on_error)
+				// Only skip absorbs a condition that cannot be evaluated, and
+				// it leaves the step empty rather than at its default.
 				if step.OnError == "skip" {
+					h.absorbStepError(ctx, step, "failed to evaluate condition", err)
 					stepResults[step.Name] = nil
 					continue
 				}
@@ -3954,16 +3994,8 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 		// Get the connector for this step
 		conn, err := h.Connectors.Get(step.Connector)
 		if err != nil {
-			if step.OnError == "skip" {
-				if step.Default != nil {
-					stepResults[step.Name] = step.Default
-				} else {
-					stepResults[step.Name] = nil
-				}
-				continue
-			}
-			if step.OnError == "default" && step.Default != nil {
-				stepResults[step.Name] = step.Default
+			if value, absorbed := h.absorbStepError(ctx, step, "connector not found", err); absorbed {
+				stepResults[step.Name] = value
 				continue
 			}
 			return nil, fmt.Errorf("step %s: connector not found: %w", step.Name, err)
@@ -4007,16 +4039,8 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 				}
 				readResult, err := meteredRead(ctx, reader, query)
 				if err != nil {
-					if step.OnError == "skip" {
-						if step.Default != nil {
-							stepResults[step.Name] = step.Default
-						} else {
-							stepResults[step.Name] = nil
-						}
-						continue
-					}
-					if step.OnError == "default" && step.Default != nil {
-						stepResults[step.Name] = step.Default
+					if value, absorbed := h.absorbStepError(ctx, step, "query failed", err); absorbed {
+						stepResults[step.Name] = value
 						continue
 					}
 					return nil, fmt.Errorf("step %s: query failed: %w", step.Name, err)
@@ -4033,16 +4057,8 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 				}
 				callResult, err := meteredCall(ctx, caller, step.GetOperation(), callParams)
 				if err != nil {
-					if step.OnError == "skip" {
-						if step.Default != nil {
-							stepResults[step.Name] = step.Default
-						} else {
-							stepResults[step.Name] = nil
-						}
-						continue
-					}
-					if step.OnError == "default" && step.Default != nil {
-						stepResults[step.Name] = step.Default
+					if value, absorbed := h.absorbStepError(ctx, step, "call failed", err); absorbed {
+						stepResults[step.Name] = value
 						continue
 					}
 					return nil, fmt.Errorf("step %s: call failed: %w", step.Name, err)
@@ -4064,16 +4080,8 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 				}
 				readResult, err := meteredRead(ctx, reader, query)
 				if err != nil {
-					if step.OnError == "skip" {
-						if step.Default != nil {
-							stepResults[step.Name] = step.Default
-						} else {
-							stepResults[step.Name] = nil
-						}
-						continue
-					}
-					if step.OnError == "default" && step.Default != nil {
-						stepResults[step.Name] = step.Default
+					if value, absorbed := h.absorbStepError(ctx, step, "read failed", err); absorbed {
+						stepResults[step.Name] = value
 						continue
 					}
 					return nil, fmt.Errorf("step %s: read failed: %w", step.Name, err)
@@ -4089,16 +4097,8 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 				}
 				writeResult, err := meteredWrite(ctx, writer, data)
 				if err != nil {
-					if step.OnError == "skip" {
-						if step.Default != nil {
-							stepResults[step.Name] = step.Default
-						} else {
-							stepResults[step.Name] = nil
-						}
-						continue
-					}
-					if step.OnError == "default" && step.Default != nil {
-						stepResults[step.Name] = step.Default
+					if value, absorbed := h.absorbStepError(ctx, step, "write failed", err); absorbed {
+						stepResults[step.Name] = value
 						continue
 					}
 					return nil, fmt.Errorf("step %s: write failed: %w", step.Name, err)
@@ -4122,16 +4122,8 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 				}
 				readResult, err := meteredRead(ctx, reader, query)
 				if err != nil {
-					if step.OnError == "skip" {
-						if step.Default != nil {
-							stepResults[step.Name] = step.Default
-						} else {
-							stepResults[step.Name] = nil
-						}
-						continue
-					}
-					if step.OnError == "default" && step.Default != nil {
-						stepResults[step.Name] = step.Default
+					if value, absorbed := h.absorbStepError(ctx, step, "read failed", err); absorbed {
+						stepResults[step.Name] = value
 						continue
 					}
 					return nil, fmt.Errorf("step %s: read failed: %w", step.Name, err)
