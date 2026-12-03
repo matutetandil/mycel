@@ -73,6 +73,32 @@ flow "track_prices" {
 
 Each event is written to the destination, like a queue message. See [Client-Side Subscriptions](../guides/real-time.md#client-side-subscriptions).
 
+### Calling the client from a step
+
+A step puts the GraphQL document in `operation` and its variables in `params`. The answer is the response's `data`, read from `step.<name>`:
+
+```hcl
+flow "get_thing" {
+  from {
+    connector = "api"
+    operation = "GET /things/:id"
+  }
+
+  step "remote" {
+    connector = "external_gql"
+    operation = "query Q($id: ID!) { thing(id: $id) { name } }"
+    params    = { id = "input.id" }
+    headers   = { Store = "input.store" }
+  }
+
+  transform {
+    name = "step.remote.thing.name"
+  }
+}
+```
+
+`query` is not the place for the document: it is raw SQL, run by the `postgres`, `mysql` and `sqlite` connectors, and `mycel validate` refuses it on a step or destination whose connector does not run SQL.
+
 A `step`, `to` or `enrich` calling the client can add request headers of its own — `headers = { Store = "input.store" }` — evaluated per request and sent over the connector's `headers` on the same name. See [Headers per request](rest.md#headers-per-request).
 
 ## Operations

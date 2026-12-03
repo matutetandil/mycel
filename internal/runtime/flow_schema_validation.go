@@ -83,6 +83,7 @@ func ValidateFlowSchemas(config *parser.Configuration, reg *schema.Registry) []e
 
 	errs = append(errs, validateDestinations(config, reg, byName)...)
 	errs = append(errs, validateRequestHeaders(config, reg, byName)...)
+	errs = append(errs, validateRawQueries(config, reg, byName)...)
 	errs = append(errs, validateWritePolicy(config, reg, byName)...)
 
 	sort.Slice(errs, func(i, j int) bool { return errs[i].Error() < errs[j].Error() })
@@ -501,4 +502,89 @@ func ValidateAuthHooks(config *parser.Configuration) []error {
 		}
 	}
 	return errs
+}
+
+// validateRawQueries refuses a `query` on a step, a destination or a
+// coordinate preflight whose connector does not run SQL (#140).
+//
+// `query` is raw SQL, run by the postgres, mysql and sqlite connectors. The
+// blocks that carry it are open, so on any other connector it was accepted and
+// then misused: the step handed it over as SQL with no target, and a GraphQL
+// client — which executes the target — posted an empty document and got
+// "Syntax Error: Unexpected <EOF>" back. A destination dropped it and wrote
+// the payload as if nothing had been asked. A connector says it runs SQL by
+// declaring `query` in its target schema; a profiled connector, whose backend
+// is chosen at run time, and one with no schema (a plugin) are left alone.
+func validateRawQueries(
+	config *parser.Configuration,
+	reg *schema.Registry,
+	byName map[string]*connectorRef,
+) []error {
+	var errs []error
+
+	check := func(owner, where, connName, query string) {
+		if query == "" {
+			return
+		}
+		ref, known := byName[connName]
+		if !known || ref.Type == "profiled" {
+			return
+		}
+		provider := reg.Lookup(ref.Type, ref.Driver)
+		if provider == nil {
+			return
+		}
+		if target := provider.TargetSchema(); target != nil {
+			for _, attr := range target.Attrs {
+				if attr.Name == "query" {
+					return
+				}
+			}
+		}
+		errs = append(errs, fmt.Errorf(
+			"%s: %s sets \"query\" but connector %q (%s) does not run SQL — "+
+				"\"query\" is raw SQL for postgres, mysql and sqlite connectors; %s",
+			owner, where, connName, describeType(ref), queryHint(ref),
+		))
+	}
+
+	for _, f := range config.Flows {
+		if f == nil {
+			continue
+		}
+		owner := fmt.Sprintf("flow %q", f.Name)
+		for _, step := range f.Steps {
+			if step != nil {
+				check(owner, fmt.Sprintf("step %q", step.Name), step.Connector, step.GetQuery())
+			}
+		}
+		if f.To != nil {
+			check(owner, "to block", f.To.Connector, f.To.GetQuery())
+		}
+		for i, to := range f.MultiTo {
+			if to != nil {
+				check(owner, fmt.Sprintf("to block #%d", i+1), to.Connector, to.GetQuery())
+			}
+		}
+		if f.Coordinate != nil && f.Coordinate.Preflight != nil {
+			pf := f.Coordinate.Preflight
+			check(owner, "coordinate preflight", pf.Connector, pf.Query)
+		}
+	}
+	return errs
+}
+
+// queryHint says what to write instead, for the connectors people reach for.
+func queryHint(ref *connectorRef) string {
+	switch ref.Type {
+	case "graphql":
+		return "for a graphql client put the document in \"operation\" and its variables in \"params\""
+	case "http", "rest":
+		return "for an http client use \"operation\" (\"GET /path\")"
+	case "database":
+		if ref.Driver == "mongodb" {
+			return "for mongodb name the collection in \"target\" and filter with \"params\" (or \"query_filter\" on a destination)"
+		}
+	}
+	return "use \"operation\" or \"target\" as this connector reads them"
 }
