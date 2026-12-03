@@ -4,6 +4,7 @@ package redis
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -18,6 +19,10 @@ type UniversalClient interface {
 	Del(ctx context.Context, keys ...string) *redis.IntCmd
 	Exists(ctx context.Context, keys ...string) *redis.IntCmd
 	TTL(ctx context.Context, key string) *redis.DurationCmd
+	Expire(ctx context.Context, key string, expiration time.Duration) *redis.BoolCmd
+	PExpire(ctx context.Context, key string, expiration time.Duration) *redis.BoolCmd
+	HGet(ctx context.Context, key, field string) *redis.StringCmd
+	HSet(ctx context.Context, key string, values ...interface{}) *redis.IntCmd
 	Scan(ctx context.Context, cursor uint64, match string, count int64) *redis.ScanCmd
 	Ping(ctx context.Context) *redis.StatusCmd
 	Close() error
@@ -230,7 +235,9 @@ func (c *Connector) Get(ctx context.Context, key string) ([]byte, bool, error) {
 
 	fullKey := c.buildKey(key)
 	val, err := c.client.Get(ctx, fullKey).Bytes()
-	if err == redis.Nil {
+	if err == redis.Nil || isWrongType(err) {
+		// A key holding answers per GraphQL selection (a hash) has no plain
+		// value: a miss, as in the memory driver.
 		return nil, false, nil
 	}
 	if err != nil {
@@ -254,6 +261,68 @@ func (c *Connector) Set(ctx context.Context, key string, value []byte, ttl time.
 	}
 
 	return c.client.Set(ctx, fullKey, value, ttl).Err()
+}
+
+// GetField reads one field of a hash key (HGET). A key holding a plain value,
+// written by an earlier version or another flow, is a miss.
+func (c *Connector) GetField(ctx context.Context, key, field string) ([]byte, bool, error) {
+	if c.client == nil {
+		return nil, false, fmt.Errorf("redis not connected")
+	}
+	val, err := c.client.HGet(ctx, c.buildKey(key), field).Bytes()
+	if err == redis.Nil || isWrongType(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("redis hget error: %w", err)
+	}
+	return val, true, nil
+}
+
+// SetField stores one field of a hash key (HSET). The key's TTL is set when it
+// is created and not extended by later fields, so no field outlives the TTL it
+// was stored with. A plain value under the key is replaced.
+func (c *Connector) SetField(ctx context.Context, key, field string, value []byte, ttl time.Duration) error {
+	if c.client == nil {
+		return fmt.Errorf("redis not connected")
+	}
+	fullKey := c.buildKey(key)
+
+	err := c.client.HSet(ctx, fullKey, field, value).Err()
+	if isWrongType(err) {
+		if err := c.client.Del(ctx, fullKey).Err(); err != nil {
+			return fmt.Errorf("redis del error: %w", err)
+		}
+		err = c.client.HSet(ctx, fullKey, field, value).Err()
+	}
+	if err != nil {
+		return fmt.Errorf("redis hset error: %w", err)
+	}
+
+	if ttl == 0 && c.config.DefaultTTL > 0 {
+		ttl = c.config.DefaultTTL
+	}
+	if ttl <= 0 {
+		return nil
+	}
+	// -1 is a key with no expiry: the one this call just created.
+	remaining, err := c.client.TTL(ctx, fullKey).Result()
+	if err != nil {
+		return fmt.Errorf("redis ttl error: %w", err)
+	}
+	if remaining == -1 {
+		// EXPIRE counts whole seconds; a shorter or fractional TTL would be
+		// truncated, the way SET's PX does not.
+		if ttl%time.Second != 0 {
+			return c.client.PExpire(ctx, fullKey, ttl).Err()
+		}
+		return c.client.Expire(ctx, fullKey, ttl).Err()
+	}
+	return nil
+}
+
+func isWrongType(err error) bool {
+	return err != nil && strings.HasPrefix(err.Error(), "WRONGTYPE")
 }
 
 // Delete removes one or more keys from Redis.
