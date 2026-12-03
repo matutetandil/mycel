@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   The saga executor had its own copy of `skip`, silent the same way; a skipped saga step is now logged and counted too (flow label `saga:<name>`). The guide described `skip` as "silently skipped"; it no longer is, and the guide says so.
 
+- **`mycel validate` accepted `query` where nothing runs SQL** (#140). A step written `query = "query Q($id: ID!) { ... }"` against a `graphql` client passed validation and was then handed over as raw SQL with no target: the client, which executes the target, posted an empty document and the server answered `Syntax Error: Unexpected <EOF>`. On an `http` client, a MongoDB connector or any other connector that does not run SQL, the attribute was dropped and the step or destination did something else. `query` on a step, a `to` (single or one of several) or a `coordinate` preflight is now refused unless the connector runs SQL (`postgres`, `mysql`, `sqlite`). The message names the flow, the block, the connector and its type, and says what to write instead: `operation` for a GraphQL or HTTP client, `target` and `query_filter` for MongoDB. A `profiled` connector, whose backend is chosen at run time, is not checked.
+
+  The GraphQL connector page now shows a step calling the client: the document in `operation`, its variables in `params`, headers per request, and the answer read from `step.<name>`. The example runs as a test.
+
 
 ## [3.12.1] - 2026-12-02
 
