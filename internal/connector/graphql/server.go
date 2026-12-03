@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/matutetandil/mycel/v3/internal/connector"
+	"github.com/matutetandil/mycel/v3/internal/connector/httpshare"
 	"github.com/matutetandil/mycel/v3/internal/validate"
 )
 
@@ -26,13 +26,21 @@ type ServerConnector struct {
 	config              *ServerConfig
 	schemaBuilder       *SchemaBuilder
 	schema              *graphql.Schema
-	server              *http.Server
+	lease               *httpshare.Lease
 	mux                 *http.ServeMux
 	logger              *slog.Logger
 	mu                  sync.RWMutex
 	started             bool
 	schemaBuilt         bool
 	subscriptionManager *SubscriptionManager
+
+	// routes, builtins and fallbacks are the patterns setupHandlers put on
+	// mux, so the server can share its port with rest connectors: another
+	// connector's route on one of these is an error, a builtin (the
+	// playground) or a fallback (/health) yields.
+	routes    []string
+	builtins  []string
+	fallbacks []string
 
 	// defaults fills in the values the schema says a caller may leave out.
 	// See input_defaults.go: the library refuses an omitted non-null value
@@ -204,9 +212,11 @@ func (c *ServerConnector) Close(ctx context.Context) error {
 		c.subscriptionManager.Close()
 	}
 
-	if c.server != nil && c.started {
+	if c.lease != nil && c.started {
 		c.logger.Info("shutting down GraphQL server", "connector", c.name)
-		return c.server.Shutdown(ctx)
+		lease := c.lease
+		c.lease = nil
+		return lease.Release(ctx)
 	}
 
 	return nil
@@ -281,41 +291,38 @@ func (c *ServerConnector) Start(ctx context.Context) error {
 	// Set up HTTP handlers
 	c.setupHandlers()
 
-	// Create HTTP server
-	addr := fmt.Sprintf("%s:%d", c.config.Host, c.config.Port)
-	c.server = &http.Server{
-		Addr:         addr,
-		Handler:      c.corsMiddleware(c.mux),
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 30 * time.Second,
-		IdleTimeout:  60 * time.Second,
-	}
-
-	// Start server in goroutine
-	// Take the port before reporting success: ListenAndServe inside the
+	// Take the port before reporting success: ListenAndServe inside a
 	// goroutine meant a port already in use was logged from a background
 	// thread while startup carried on, and the service reported itself ready
 	// with nothing listening.
-	listener, err := net.Listen("tcp", c.server.Addr)
+	//
+	// The port is leased rather than listened on, so rest connectors that
+	// declare the same port add their routes to this listener.
+	lease, err := httpshare.Acquire(httpshare.Spec{
+		Owner:        c.name,
+		Type:         "graphql",
+		Host:         c.config.Host,
+		Port:         c.config.Port,
+		Handler:      c.corsMiddleware(c.mux),
+		Routes:       c.routes,
+		Builtins:     c.builtins,
+		Fallbacks:    c.fallbacks,
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  60 * time.Second,
+		Logger:       c.logger,
+	})
 	if err != nil {
 		return fmt.Errorf("graphql connector %q cannot listen on port %d: %w", c.name, c.config.Port, err)
 	}
+	c.lease = lease
 
-	go func() {
-		c.logger.Info("starting GraphQL server",
-			"address", addr,
-			"endpoint", c.config.Endpoint,
-			"playground", c.config.Playground,
-			"connector", c.name,
-		)
-
-		if err := c.server.Serve(listener); err != nil && err != http.ErrServerClosed {
-			c.logger.Error("GraphQL server error",
-				"error", err,
-				"connector", c.name,
-			)
-		}
-	}()
+	c.logger.Info("starting GraphQL server",
+		"address", fmt.Sprintf("%s:%d", c.config.Host, c.config.Port),
+		"endpoint", c.config.Endpoint,
+		"playground", c.config.Playground,
+		"connector", c.name,
+	)
 
 	c.started = true
 	return nil
@@ -325,10 +332,12 @@ func (c *ServerConnector) Start(ctx context.Context) error {
 func (c *ServerConnector) setupHandlers() {
 	// GraphQL endpoint
 	c.mux.HandleFunc(c.config.Endpoint, c.handleGraphQL)
+	c.routes = append(c.routes, c.config.Endpoint)
 
 	// Playground endpoint
 	if c.config.Playground {
 		c.mux.HandleFunc(c.config.PlaygroundPath, c.handlePlayground)
+		c.builtins = append(c.builtins, c.config.PlaygroundPath)
 	}
 
 	// Subscriptions WebSocket endpoint
@@ -338,6 +347,7 @@ func (c *ServerConnector) setupHandlers() {
 			subscriptionPath = c.config.Subscriptions.Path
 		}
 		c.mux.HandleFunc(subscriptionPath, c.subscriptionManager.Handler())
+		c.routes = append(c.routes, subscriptionPath)
 		c.logger.Info("registered GraphQL subscription endpoint",
 			"path", subscriptionPath,
 			"connector", c.name,
@@ -345,6 +355,9 @@ func (c *ServerConnector) setupHandlers() {
 	}
 
 	// Health check
+	// It checks nothing, so on a shared port it yields to a rest connector's
+	// /health, which runs the service's health checks.
+	c.fallbacks = append(c.fallbacks, "/health")
 	c.mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)

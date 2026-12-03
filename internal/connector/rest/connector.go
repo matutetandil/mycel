@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/matutetandil/mycel/v3/internal/codec"
 	"github.com/matutetandil/mycel/v3/internal/connector"
+	"github.com/matutetandil/mycel/v3/internal/connector/httpshare"
 	"github.com/matutetandil/mycel/v3/internal/flow"
 	"github.com/matutetandil/mycel/v3/internal/health"
 	"github.com/matutetandil/mycel/v3/internal/metrics"
@@ -32,7 +32,7 @@ type HandlerFunc func(ctx context.Context, input map[string]interface{}) (interf
 type Connector struct {
 	name          string
 	port          int
-	server        *http.Server
+	lease         *httpshare.Lease
 	mux           *http.ServeMux
 	mounted       map[string]http.HandlerFunc
 	cors          *CORSConfig
@@ -51,6 +51,13 @@ type Connector struct {
 	// way as handlers.
 	formats    map[string]string
 	pathParams map[string][]string // maps path pattern to param names
+
+	// routes and builtins are the patterns setupRoutes put on mux, kept so
+	// the connector can share its port: a route of another connector on the
+	// same pattern is an error, a builtin (/health, /metrics) yields.
+	routes    []string
+	builtins  []string
+	fallbacks []string
 
 	// started is atomic rather than guarded by mu, because Health reads it
 	// from the health manager's own goroutine while the runtime is still
@@ -100,10 +107,15 @@ func (c *Connector) Connect(ctx context.Context) error {
 	return nil
 }
 
-// Close stops the HTTP server.
+// Close takes the connector off its port, stopping the listener if no other
+// connector shares it.
 func (c *Connector) Close(ctx context.Context) error {
-	if c.server != nil {
-		return c.server.Shutdown(ctx)
+	c.mu.Lock()
+	lease := c.lease
+	c.lease = nil
+	c.mu.Unlock()
+	if lease != nil {
+		return lease.Release(ctx)
 	}
 	return nil
 }
@@ -216,32 +228,34 @@ func (c *Connector) Start(ctx context.Context) error {
 		c.logger.Info("authentication enabled", "type", c.authConfig.Type)
 	}
 
-	// Create server
-	c.server = &http.Server{
-		Addr:         fmt.Sprintf(":%d", c.port),
-		Handler:      handler,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
-	}
-
 	// Take the port before reporting success.
 	//
-	// ListenAndServe was called inside the goroutine, so a port already in use
+	// ListenAndServe was called inside a goroutine, so a port already in use
 	// was an error logged from a background thread while startup carried on:
 	// the banner said "listening on :3000", the service said "Ready", the
 	// health endpoint said healthy, and nothing was listening. A deployment
 	// looked fine and answered nothing.
-	listener, err := net.Listen("tcp", c.server.Addr)
+	//
+	// The port is leased rather than listened on, so a graphql server or
+	// another rest connector declaring the same port adds its routes to this
+	// listener instead of failing to start.
+	lease, err := httpshare.Acquire(httpshare.Spec{
+		Owner:        c.name,
+		Type:         "rest",
+		Port:         c.port,
+		Handler:      handler,
+		Routes:       c.routes,
+		Builtins:     c.builtins,
+		Fallbacks:    c.fallbacks,
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  60 * time.Second,
+		Logger:       c.logger,
+	})
 	if err != nil {
 		return fmt.Errorf("rest connector %q cannot listen on port %d: %w", c.name, c.port, err)
 	}
-
-	go func() {
-		if err := c.server.Serve(listener); err != nil && err != http.ErrServerClosed {
-			c.logger.Error("HTTP server error", slog.Any("error", err))
-		}
-	}()
+	c.lease = lease
 
 	c.started.Store(true)
 	return nil
@@ -284,6 +298,7 @@ func (c *Connector) setupRoutes() {
 		formats := pathFormats[path]
 		paramNames := c.pathParams[path]
 		registered[path] = true
+		c.routes = append(c.routes, path)
 		c.mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			c.handleRequest(w, r, handlers, formats, paramNames)
 		})
@@ -307,14 +322,26 @@ func (c *Connector) setupRoutes() {
 		if claimed(pattern) {
 			continue
 		}
+		// A builtin on a shared port: the service mounts the same auth
+		// endpoints on every rest connector, so two of them sharing a port
+		// both bring /auth/login, and that is one endpoint, not a collision.
+		c.builtins = append(c.builtins, pattern)
 		c.mux.HandleFunc(pattern, handler)
 	}
 
 	// Health check endpoints
 	if c.health != nil {
 		// Use the health manager for full health checks
-		c.health.RegisterHandlersUnless(c.mux, claimed)
+		c.health.RegisterHandlersUnless(c.mux, func(path string) bool {
+			if claimed(path) {
+				return true
+			}
+			c.builtins = append(c.builtins, path)
+			return false
+		})
 	} else if !claimed("/health") {
+		// Checks nothing: on a shared port it yields to a /health that does.
+		c.fallbacks = append(c.fallbacks, "/health")
 		// Fallback to simple health check
 		c.mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -324,6 +351,7 @@ func (c *Connector) setupRoutes() {
 
 	// Metrics endpoint
 	if c.metrics != nil && !claimed("/metrics") {
+		c.builtins = append(c.builtins, "/metrics")
 		c.mux.Handle("/metrics", c.metrics.Handler())
 	}
 }
