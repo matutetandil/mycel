@@ -1338,6 +1338,7 @@ func (r *Runtime) registerFlows() error {
 	fmt.Println()
 	fmt.Println("    Flows:")
 
+	called := calledFlows(r.config)
 	for _, cfg := range r.config.Flows {
 		// A scheduled flow has no source: the clock is what triggers it, which
 		// is how the documentation describes `when` and how the scheduled
@@ -1351,9 +1352,10 @@ func (r *Runtime) registerFlows() error {
 			if err != nil {
 				return fmt.Errorf("flow %s: source connector not found: %w", cfg.Name, err)
 			}
-		} else if cfg.When == "" {
-			// No source and no schedule: nothing would ever run it.
-			return fmt.Errorf("flow %q has no from block and no when schedule, so nothing can trigger it", cfg.Name)
+		} else if err := untriggerable(cfg, called); err != nil {
+			// No source, no schedule and no caller: nothing would ever run
+			// it. One with a caller is an internal flow (#153).
+			return err
 		}
 
 		// Get destination connector (optional — flows without "to" are echo flows)
@@ -1465,8 +1467,11 @@ func (r *Runtime) registerFlows() error {
 		var method, path string
 		if cfg.From != nil {
 			method, path = r.parseFlowOperation(cfg.From.GetConnector(), cfg.From.GetOperation())
-		} else {
+		} else if cfg.When != "" {
 			method, path = "CRON", cfg.When
+		} else {
+			// Neither a source nor a schedule: only other flows call it.
+			method, path = "FLOW", "(internal)"
 		}
 		// "(echo)" is only true of a flow that has no destination and shapes
 		// nothing: a fan-out writes to several places, and a response block

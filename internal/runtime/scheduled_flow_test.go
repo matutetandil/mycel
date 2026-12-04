@@ -114,8 +114,9 @@ flow "unreachable" {
   }
 }`
 
-	r := runtimeForConfig(t, config)
-	err := r.registerFlows()
+	// Refused when the runtime is built: start runs the same check as
+	// `mycel validate`. A flow that something calls is not refused (#153).
+	_, err := buildRuntime(t, config)
 	if err == nil {
 		t.Fatal("a flow with no source and no schedule was registered; nothing can trigger it")
 	}

@@ -51,6 +51,9 @@ func Checks(config *parser.Configuration, reg *schema.Registry) []Check {
 		// message and an aspect that does nothing.
 		{"type reference", ValidateTypeReferences(config)},
 		{"aspect flow reference", ValidateAspectFlowReferences(config)},
+		// A flow with no source, no schedule and no caller never runs, and
+		// start refuses it; one that something calls is an internal flow.
+		{"flow trigger", ValidateFlowTriggers(config)},
 		// A validator a type names but nothing declares is not a failure at
 		// run time: the rule is skipped, so the field goes unvalidated.
 		{"validator reference", ValidateValidatorReferences(config)},
