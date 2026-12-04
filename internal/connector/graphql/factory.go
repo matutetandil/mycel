@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/matutetandil/mycel/v3/internal/connector"
+	"github.com/matutetandil/mycel/v3/internal/connector/httpshare"
 	"github.com/matutetandil/mycel/v3/internal/envdefaults"
 )
 
@@ -57,6 +58,12 @@ func (f *Factory) createServer(cfg *connector.Config) (*ServerConnector, error) 
 		Playground:    getBool(cfg.Properties, "playground", defaults.Playground),
 		Introspection: getBool(cfg.Properties, "introspection", defaults.Introspection),
 	}
+
+	timeouts, err := httpshare.ReadTimeouts(cfg.Properties, DefaultServerTimeouts)
+	if err != nil {
+		return nil, fmt.Errorf("graphql connector %q: %w", cfg.Name, err)
+	}
+	config.Timeouts = timeouts
 
 	// Parse playground path
 	if path := getString(cfg.Properties, "playground_path", ""); path != "" {

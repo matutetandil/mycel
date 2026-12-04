@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/tls"
 	"time"
+
+	"github.com/matutetandil/mycel/v3/internal/connector/httpshare"
 )
 
 // HandlerFunc is the signature for flow handlers.
@@ -43,7 +45,14 @@ type ServerConfig struct {
 
 	// Subscriptions enables GraphQL subscriptions over WebSocket.
 	Subscriptions *SubscriptionsConfig
+
+	// Timeouts are the server's read, write and idle limits (#154). Zero
+	// values are filled from DefaultServerTimeouts.
+	Timeouts httpshare.Timeouts
 }
+
+// DefaultServerTimeouts are a graphql server's limits when none are written.
+var DefaultServerTimeouts = httpshare.Timeouts{Read: 30 * time.Second, Write: 30 * time.Second, Idle: 60 * time.Second}
 
 // SchemaConfig holds schema loading configuration.
 type SchemaConfig struct {

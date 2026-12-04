@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/matutetandil/mycel/v3/internal/connector"
@@ -298,6 +297,10 @@ func (c *ServerConnector) Start(ctx context.Context) error {
 	//
 	// The port is leased rather than listened on, so rest connectors that
 	// declare the same port add their routes to this listener.
+	timeouts := c.config.Timeouts
+	if timeouts == (httpshare.Timeouts{}) {
+		timeouts = DefaultServerTimeouts
+	}
 	lease, err := httpshare.Acquire(httpshare.Spec{
 		Owner:        c.name,
 		Type:         "graphql",
@@ -307,9 +310,10 @@ func (c *ServerConnector) Start(ctx context.Context) error {
 		Routes:       c.routes,
 		Builtins:     c.builtins,
 		Fallbacks:    c.fallbacks,
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 30 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		ReadTimeout:  timeouts.Read,
+		WriteTimeout: timeouts.Write,
+		IdleTimeout:  timeouts.Idle,
+		OnTimeout:    c.answerTimeout,
 		Logger:       c.logger,
 	})
 	if err != nil {
@@ -541,6 +545,23 @@ func (c *ServerConnector) Publish(topic string, data interface{}) {
 // GetSubscriptionManager returns the subscription manager for advanced usage.
 func (c *ServerConnector) GetSubscriptionManager() *SubscriptionManager {
 	return c.subscriptionManager
+}
+
+// answerTimeout answers a request that ran out of time (#154) with a GraphQL
+// error a client or router can read, rather than a closed connection that
+// they retry as a transport failure. A 200, as for any other field error, so
+// nothing treats it as one.
+func (c *ServerConnector) answerTimeout(w http.ResponseWriter, r *http.Request) {
+	c.corsMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(GraphQLResponse{
+			Errors: []GraphQLError{{
+				Message:    "request timed out",
+				Extensions: map[string]interface{}{"code": "TIMEOUT"},
+			}},
+		})
+	})).ServeHTTP(w, r)
 }
 
 // writeGraphQLError writes a GraphQL error response.

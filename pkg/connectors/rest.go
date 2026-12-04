@@ -10,6 +10,9 @@ func (RESTSchema) ConnectorSchema() schema.Block {
 		Attrs: []schema.Attr{
 			{Name: "port", Doc: "HTTP server port", Type: schema.TypeNumber, Required: true},
 			{Name: "format", Doc: "Default response format", Type: schema.TypeString, Values: []string{"json", "xml"}},
+			{Name: "read_timeout", Doc: "how long a request may take to arrive, body included (default 15s, \"0s\" for no limit)", Type: schema.TypeDuration},
+			{Name: "write_timeout", Doc: "how long a request may take to be answered (default 15s, \"0s\" for no limit). Shortly before it, a request still running is answered with a timeout and its flow cancelled", Type: schema.TypeDuration},
+			{Name: "idle_timeout", Doc: "how long a kept-alive connection may wait for its next request (default 60s). Connectors sharing a port must agree on it", Type: schema.TypeDuration},
 		},
 		Children: []schema.Block{
 			{Type: "cors", Doc: "CORS settings", Attrs: []schema.Attr{

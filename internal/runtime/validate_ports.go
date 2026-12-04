@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/matutetandil/mycel/v3/internal/connector"
+	"github.com/matutetandil/mycel/v3/internal/connector/graphql"
 	"github.com/matutetandil/mycel/v3/internal/connector/httpshare"
 	"github.com/matutetandil/mycel/v3/internal/connector/rest"
 	"github.com/matutetandil/mycel/v3/internal/parser"
@@ -34,6 +35,7 @@ func ValidateServerPorts(config *parser.Configuration) []error {
 		}
 	}
 
+	var errs []error
 	var shared []httpshare.Spec
 	var alone []listener
 	for _, c := range config.Connectors {
@@ -42,14 +44,25 @@ func ValidateServerPorts(config *parser.Configuration) []error {
 		}
 		switch {
 		case c.Type == "rest":
+			t, err := httpshare.ReadTimeouts(c.Properties, rest.DefaultTimeouts)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("rest connector %q: %w", c.Name, err))
+			}
 			shared = append(shared, httpshare.Spec{
-				Owner:  c.Name,
-				Type:   "rest",
-				Port:   connector.IntFromProps(c.Properties, "port", 3000),
-				Routes: restPatterns(routes[c.Name]),
+				Owner:        c.Name,
+				Type:         "rest",
+				Port:         connector.IntFromProps(c.Properties, "port", 3000),
+				Routes:       restPatterns(routes[c.Name]),
+				ReadTimeout:  t.Read,
+				WriteTimeout: t.Write,
+				IdleTimeout:  t.Idle,
 			})
 		case c.Type == "graphql" && (c.Driver == "" || c.Driver == "server"):
-			shared = append(shared, graphqlSpec(c))
+			spec, err := graphqlSpec(c)
+			if err != nil {
+				errs = append(errs, err)
+			}
+			shared = append(shared, spec)
 		default:
 			if l, ok := unsharedListener(c); ok {
 				alone = append(alone, l)
@@ -57,7 +70,7 @@ func ValidateServerPorts(config *parser.Configuration) []error {
 		}
 	}
 
-	errs := httpshare.Check(shared)
+	errs = append(errs, httpshare.Check(shared)...)
 
 	// A server that cannot share against anything else on its port.
 	taken := map[int][]listener{}
@@ -105,19 +118,26 @@ func restPatterns(operations []string) []string {
 
 // graphqlSpec reads a graphql server's port and routes with the defaults its
 // factory applies.
-func graphqlSpec(c *connector.Config) httpshare.Spec {
+func graphqlSpec(c *connector.Config) (httpshare.Spec, error) {
 	props := c.Properties
+	t, err := httpshare.ReadTimeouts(props, graphql.DefaultServerTimeouts)
+	if err != nil {
+		err = fmt.Errorf("graphql connector %q: %w", c.Name, err)
+	}
 	spec := httpshare.Spec{
-		Owner:  c.Name,
-		Type:   "graphql",
-		Host:   stringProp(props, "host", "0.0.0.0"),
-		Port:   connector.IntFromProps(props, "port", 4000),
-		Routes: []string{stringProp(props, "endpoint", "/graphql")},
+		Owner:        c.Name,
+		Type:         "graphql",
+		Host:         stringProp(props, "host", "0.0.0.0"),
+		Port:         connector.IntFromProps(props, "port", 4000),
+		Routes:       []string{stringProp(props, "endpoint", "/graphql")},
+		ReadTimeout:  t.Read,
+		WriteTimeout: t.Write,
+		IdleTimeout:  t.Idle,
 	}
 	if subs, ok := props["subscriptions"].(map[string]interface{}); ok && connector.BoolFromProps(subs, "enabled", true) {
 		spec.Routes = append(spec.Routes, stringProp(subs, "path", "/subscriptions"))
 	}
-	return spec
+	return spec, err
 }
 
 // unsharedListener reads the port of a server that keeps a listener of its

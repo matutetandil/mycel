@@ -23,6 +23,9 @@ connector "api" {
 | `cors.origins` | list | — | Allowed CORS origins |
 | `cors.methods` | list | — | Allowed HTTP methods |
 | `cors.headers` | list | — | Allowed headers |
+| `read_timeout` | duration | `15s` | How long a request may take to arrive, body included. `"0s"` for no limit |
+| `write_timeout` | duration | `15s` | How long a request may take to be answered. See [Timeouts](#timeouts). `"0s"` for no limit |
+| `idle_timeout` | duration | `60s` | How long a kept-alive connection may wait for its next request |
 
 The server speaks plain HTTP. There is no `tls` block on it and no certificate
 to configure: terminate TLS in front of Mycel — an ingress, a load balancer, a
@@ -67,6 +70,22 @@ flow "invalidate" {
 - **Connectors on one port bind the same host.** A `graphql` server with `host = "127.0.0.1"` cannot share a port with a `rest` connector, which binds every interface.
 
 Only `rest` and `graphql` server connectors share. `sse`, `websocket`, `soap`, `grpc` and `tcp` servers need a port of their own; `mycel validate` refuses one on a port another server uses, and the startup error names the connector that holds it.
+
+## Timeouts
+
+A request still running shortly before its `write_timeout` (a tenth of it, at most one second) is answered with **504** `{"error":"request timed out"}`, a warning is logged naming the connector and path, and the flow's context is cancelled so its queries and calls stop. Without that answer the connection would be closed with nothing written: clients and routers read that as a transport error and retry, turning one slow request into several against whatever made it slow.
+
+Raise `write_timeout` to line it up with what is in front of the service (a router that allows 60s, say):
+
+```hcl
+connector "api" {
+  type          = "rest"
+  port          = 3000
+  write_timeout = "60s"
+}
+```
+
+A response already being streamed is not replaced; it keeps going until `write_timeout`. Connectors that [share a port](#sharing-a-port-with-graphql-or-another-rest-connector) each keep their own `read_timeout` and `write_timeout`, and must agree on `idle_timeout`, which belongs to the port's connections.
 
 ## Client Configuration
 
