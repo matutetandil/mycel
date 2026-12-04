@@ -66,6 +66,10 @@ type Spec struct {
 	WriteTimeout time.Duration
 	IdleTimeout  time.Duration
 
+	// OnTimeout writes the answer to a request still running when its time is
+	// nearly up (see withTimeouts). Nil answers 504 with a plain message.
+	OnTimeout func(w http.ResponseWriter, r *http.Request)
+
 	Logger *slog.Logger
 }
 
@@ -120,6 +124,9 @@ func Acquire(spec Spec) (*Lease, error) {
 				spec.Type, spec.Owner, describeHost(host), first.Type, first.Owner, describeHost(shared.host), spec.Port)
 		}
 		candidate := append(append([]*Spec{}, shared.owners...), s)
+		if err := sameIdle(candidate, spec.Port); err != nil {
+			return nil, err
+		}
 		router, err := buildRouter(candidate, spec.Port)
 		if err != nil {
 			return nil, err
@@ -331,25 +338,6 @@ func conflict(o *Spec, earlier []*Spec, claimedBy map[string]*Spec, pattern stri
 		o.Type, o.Owner, pattern, port, ownerNames(earlier[:len(earlier)-1]), cause)
 }
 
-// withTimeouts applies a connector's own read and write limits to each of its
-// requests. The shared server sets none past the headers, so one connector's
-// limits never apply to another's requests.
-func withTimeouts(o *Spec) http.Handler {
-	next := o.Handler
-	read, write := o.ReadTimeout, o.WriteTimeout
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rc := http.NewResponseController(w)
-		now := time.Now()
-		if read > 0 {
-			_ = rc.SetReadDeadline(now.Add(read))
-		}
-		if write > 0 {
-			_ = rc.SetWriteDeadline(now.Add(write))
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func normalizeHost(host string) string {
 	switch strings.Trim(host, "[]") {
 	case "", "0.0.0.0", "::":
@@ -414,6 +402,9 @@ func Check(specs []Spec) []error {
 		}
 		if !hostOK {
 			continue
+		}
+		if err := sameIdle(group, port); err != nil {
+			errs = append(errs, err)
 		}
 		if _, err := buildRouter(group, port); err != nil {
 			errs = append(errs, err)

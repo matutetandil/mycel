@@ -18,6 +18,9 @@ func (GraphQLSchema) ConnectorSchema() schema.Block {
 			{Name: "timeout", Doc: "Client request timeout", Type: schema.TypeDuration},
 			{Name: "retry_count", Doc: "How many times a client retries a failed request", Type: schema.TypeNumber},
 			{Name: "retry_delay", Doc: "How long a client waits between retries", Type: schema.TypeDuration},
+			{Name: "read_timeout", Doc: "Server: how long a request may take to arrive, body included (default 30s, \"0s\" for no limit)", Type: schema.TypeDuration},
+			{Name: "write_timeout", Doc: "Server: how long a request may take to be answered (default 30s, \"0s\" for no limit). Shortly before it, a request still running is answered with a timeout and its flow cancelled", Type: schema.TypeDuration},
+			{Name: "idle_timeout", Doc: "Server: how long a kept-alive connection may wait for its next request (default 60s). Connectors sharing a port must agree on it", Type: schema.TypeDuration},
 		},
 		Children: []schema.Block{
 			{Type: "schema", Doc: "Schema configuration", Attrs: []schema.Attr{

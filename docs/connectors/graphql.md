@@ -32,6 +32,16 @@ connector "api" {
 }
 ```
 
+### Timeouts
+
+`read_timeout` and `write_timeout` default to `30s`, `idle_timeout` to `60s`; `"0s"` means no limit. A request still running shortly before `write_timeout` is answered with a GraphQL error instead of a closed connection, which routers retry as a transport failure:
+
+```json
+{"errors":[{"message":"request timed out","extensions":{"code":"TIMEOUT"}}]}
+```
+
+The flow's context is cancelled, so its queries stop, and a warning is logged. Set `write_timeout` to what the router in front allows, e.g. `write_timeout = "90s"`. See [Timeouts](rest.md#timeouts) in the REST connector for the details both servers share.
+
 The server can share its port with `rest` connectors, so a subgraph at `/graphql` and operational REST routes can answer on one address. See [Sharing a port](rest.md#sharing-a-port-with-graphql-or-another-rest-connector) in the REST connector.
 
 ## Client Configuration

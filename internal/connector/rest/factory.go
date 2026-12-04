@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/matutetandil/mycel/v3/internal/connector"
+	"github.com/matutetandil/mycel/v3/internal/connector/httpshare"
 )
 
 // Factory creates REST connectors from configuration.
@@ -64,6 +65,12 @@ func (f *Factory) Create(ctx context.Context, cfg *connector.Config) (connector.
 	// Create connector
 	conn := New(cfg.Name, port, cors, f.logger)
 	conn.environment = cfg.Environment
+
+	timeouts, err := httpshare.ReadTimeouts(cfg.Properties, DefaultTimeouts)
+	if err != nil {
+		return nil, fmt.Errorf("rest connector %q: %w", cfg.Name, err)
+	}
+	conn.SetTimeouts(timeouts)
 
 	// Set default format if configured
 	if format, ok := cfg.Properties["format"].(string); ok && format != "" {

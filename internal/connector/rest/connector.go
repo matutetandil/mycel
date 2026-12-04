@@ -45,6 +45,9 @@ type Connector struct {
 	defaultFormat string // default format for request/response ("json", "xml")
 	environment   string // runtime environment (development, staging, production)
 
+	// timeouts are the server's read, write and idle limits (#154).
+	timeouts httpshare.Timeouts
+
 	mu       sync.Mutex
 	handlers map[string]HandlerFunc
 	// formats holds the codec a flow declared for its operation, keyed the same
@@ -89,7 +92,23 @@ func New(name string, port int, cors *CORSConfig, logger *slog.Logger) *Connecto
 		logger:     logger,
 		handlers:   make(map[string]HandlerFunc),
 		pathParams: make(map[string][]string),
+		timeouts:   DefaultTimeouts,
 	}
+}
+
+// DefaultTimeouts are a rest connector's limits when none are written.
+var DefaultTimeouts = httpshare.Timeouts{Read: 15 * time.Second, Write: 15 * time.Second, Idle: 60 * time.Second}
+
+// SetTimeouts sets the server's read, write and idle limits.
+func (c *Connector) SetTimeouts(t httpshare.Timeouts) { c.timeouts = t }
+
+// answerTimeout answers a request that ran out of time: a 504 the caller can
+// read, with the connector's CORS headers so a browser can read it too,
+// rather than a closed connection that clients retry.
+func (c *Connector) answerTimeout(w http.ResponseWriter, r *http.Request) {
+	c.corsMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.writeJSON(w, http.StatusGatewayTimeout, map[string]string{"error": "request timed out"})
+	})).ServeHTTP(w, r)
 }
 
 // Name returns the connector name.
@@ -247,9 +266,10 @@ func (c *Connector) Start(ctx context.Context) error {
 		Routes:       c.routes,
 		Builtins:     c.builtins,
 		Fallbacks:    c.fallbacks,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		ReadTimeout:  c.timeouts.Read,
+		WriteTimeout: c.timeouts.Write,
+		IdleTimeout:  c.timeouts.Idle,
+		OnTimeout:    c.answerTimeout,
 		Logger:       c.logger,
 	})
 	if err != nil {
