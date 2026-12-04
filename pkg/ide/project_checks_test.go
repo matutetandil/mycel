@@ -288,8 +288,8 @@ func TestEveryRuntimeCheckReachesTheEditor(t *testing.T) {
 	}
 	// Written down so that a new runtime check makes someone decide whether
 	// the editor already has it, rather than the answer being silently "yes".
-	if surfaced != 10 {
-		t.Errorf("%d runtime check kinds reach the editor through the project layer, and this test knows about 10 — "+
+	if surfaced != 11 {
+		t.Errorf("%d runtime check kinds reach the editor through the project layer, and this test knows about 11 — "+
 			"a new check was added: leave it to the project layer and update this number, or add it to coveredPositionally if the editor already reports it", surfaced)
 	}
 }
@@ -392,5 +392,44 @@ flow "shadow" {
 	}
 	if d.File != conns || (d.Range.Start.Line != 2 && d.Range.Start.Line != 7) {
 		t.Errorf("the finding is not on a connector block: file=%s line=%d", d.File, d.Range.Start.Line)
+	}
+}
+
+// A flow with no source, no schedule and no caller is refused at start; one
+// that a step calls is an internal flow and is left alone (#153).
+func TestAFlowNothingCanTriggerIsFlaggedInTheEditor(t *testing.T) {
+	e, dir := project(t, map[string]string{
+		"connectors.mycel": projectConnectors,
+		"flows.mycel": `
+flow "orphan" {
+  to {
+    connector = "db"
+    target    = "logs"
+  }
+}
+
+flow "page" {
+  step "rows" {
+    connector = "db"
+    query     = "SELECT 1 AS n"
+  }
+}
+
+flow "list" {
+  from {
+    connector = "api"
+    operation = "GET /list"
+  }
+  step "p" {
+    flow = "page"
+  }
+}
+`})
+	diags := e.Diagnose(filepath.Join(dir, "flows.mycel"))
+	if withMessage(diags, `flow "orphan"`) == nil {
+		t.Errorf("a flow nothing can trigger drew nothing in the editor: %v", messages(diags))
+	}
+	if d := withMessage(diags, `flow "page"`); d != nil {
+		t.Errorf("an internal flow a step calls was flagged: %s", d.Message)
 	}
 }

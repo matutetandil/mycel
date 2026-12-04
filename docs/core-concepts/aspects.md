@@ -119,7 +119,7 @@ aspect "notify_on_create" {
 
 The invoked flow receives the transform output as its input. This is useful for:
 - **Flow orchestration** — chain flows through aspects without coupling them directly
-- **Internal flows** — flows without a `from` block that are only invocable from aspects
+- **Internal flows** — flows without a `from` block that only other flows invoke (an aspect action, a step with `flow =`, or an auth hook). A flow with no `from`, no `when` and no caller is refused by `mycel validate` and at start
 - **Error handling** — invoke recovery flows on failure
 
 `connector` and `flow` are mutually exclusive in an action block.

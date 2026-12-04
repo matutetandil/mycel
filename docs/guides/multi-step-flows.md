@@ -213,6 +213,41 @@ flow "items_by_ids" {
 - **GraphQL selection.** A GraphQL request's selection is passed to each call. For a list field it names the element's fields — the called flow's own — so each call skips the steps it does not need, exactly as the single-item field does. Each call also uses the called flow's cache, so the batch and the single-item field share entries.
 - **Loops.** A step calling the flow it is in is refused by `mycel validate`; a loop through several flows is refused when it is called, rather than hanging.
 
+### Internal flows
+
+The called flow does not need a `from` of its own. A flow with no `from` and no `when` schedule is **internal**: nothing outside the service reaches it, and other flows call it. That is how several operations share one body and differ only in the input they build:
+
+```hcl
+flow "page" {                  # internal: no from, no when
+  step "rows" {
+    connector = "db"
+    query     = "SELECT n, label FROM pages WHERE label = :x"
+    params    = { x = "input.x" }
+  }
+  transform {
+    n     = "step.rows.n"
+    label = "step.rows.label"
+  }
+}
+
+flow "public_a" {
+  from {
+    connector = "api"
+    operation = "Query.a"
+  }
+  step "p" {
+    flow  = "page"
+    input = { x = "input.x" }
+  }
+  transform {
+    n     = "step.p.n"
+    label = "step.p.label"
+  }
+}
+```
+
+A step's `flow`, an aspect's `action { flow = ... }` and an auth hook all count as callers. A flow with no `from`, no `when` and no caller would never run: `mycel validate` refuses it, and so does `mycel start`.
+
 ## Enrich vs Step
 
 Both `enrich` and `step` call external services. The difference:
