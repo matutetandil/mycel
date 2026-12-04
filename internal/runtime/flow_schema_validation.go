@@ -477,28 +477,17 @@ func ValidateAuthHooks(config *parser.Configuration) []error {
 		}
 	}
 
-	hooks := config.Auth.Hooks
-	named := []struct {
-		event string
-		hook  *auth.HookConfig
-	}{
-		{"before_login", hooks.BeforeLogin},
-		{"after_login", hooks.AfterLogin},
-		{"after_register", hooks.AfterRegister},
-		{"on_failed_login", hooks.OnFailedLogin},
-		{"on_suspicious_activity", hooks.OnSuspiciousActivity},
-		{"before_password_change", hooks.BeforePasswordChange},
-		{"after_password_change", hooks.AfterPasswordChange},
-	}
-
+	// Every event, from the list the auth package itself checks against: a
+	// copy of it here left on_password_reset out.
 	var errs []error
-	for _, n := range named {
-		if n.hook == nil || n.hook.Flow == "" {
+	for _, event := range auth.HookEvents {
+		hook := config.Auth.Hooks.HookFor(event)
+		if hook == nil || hook.Flow == "" {
 			continue
 		}
-		if !known[n.hook.Flow] {
+		if !known[hook.Flow] {
 			errs = append(errs, fmt.Errorf("auth hook %s names flow %q, which no flow block declares",
-				n.event, n.hook.Flow))
+				event, hook.Flow))
 		}
 	}
 	return errs

@@ -138,10 +138,7 @@ func validateHooks(cfg *Config) error {
 	if cfg.Hooks == nil {
 		return nil
 	}
-	for _, event := range []string{
-		HookBeforeLogin, HookAfterLogin, HookAfterRegister, HookOnFailedLogin,
-		HookOnSuspiciousActivity, HookOnPasswordReset, HookBeforePasswordChange, HookAfterPasswordChange,
-	} {
+	for _, event := range HookEvents {
 		hook := hookIn(cfg.Hooks, event)
 		if hook == nil {
 			continue
@@ -162,6 +159,21 @@ func validateHooks(cfg *Config) error {
 		}
 	}
 	return nil
+}
+
+// HookEvents lists every event a hook can be bound to, in the order the
+// documentation gives them.
+var HookEvents = []string{
+	HookBeforeLogin, HookAfterLogin, HookAfterRegister, HookOnFailedLogin,
+	HookOnSuspiciousActivity, HookOnPasswordReset, HookBeforePasswordChange, HookAfterPasswordChange,
+}
+
+// HookFor returns the hook bound to event, or nil.
+func (h *HooksConfig) HookFor(event string) *HookConfig {
+	if h == nil {
+		return nil
+	}
+	return hookIn(h, event)
 }
 
 func hookIn(hooks *HooksConfig, event string) *HookConfig {
