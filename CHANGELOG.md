@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.13.0] - 2026-12-09
+
 ### Added
 
 - **A step can call another flow, once or once per element of a list** (#147). `step "items" { flow = "item", for_each = "input.ids", input = { id = "each" } }` calls the `item` flow per element and `step.items` is the list of answers in input order. Without `for_each` the flow is called once. The called flow runs as if requested directly — its own cache, steps, transform and aspects — and a GraphQL request's selection is passed on, so a batch field (`itemsByIds`) reuses the single-item flow and its step skipping instead of a second copy rewritten as set queries. `concurrency` runs elements at once (default 1); `on_error = "skip"` drops failed elements and `"default"` replaces them, each logged and counted; without it the first failure fails the step, naming the element. `mycel validate` refuses a flow that does not exist, a step calling its own flow, connector attributes on a flow call, and `for_each`/`input`/`concurrency` on a connector call; a loop through several flows is refused when it is called.
