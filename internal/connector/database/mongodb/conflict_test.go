@@ -8,6 +8,8 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/matutetandil/mycel/v3/internal/connector"
 )
@@ -31,6 +33,7 @@ func archiveCollection(t *testing.T, c *Connector, name string) {
 		t.Fatalf("dropping %s: %v", name, err)
 	}
 	c.ttl.forget(name)
+	c.unique.forget(name)
 	t.Cleanup(func() {
 		_ = c.db.Collection(name).Drop(context.Background())
 	})
@@ -352,4 +355,111 @@ func asInt(v interface{}) int64 {
 		return int64(n)
 	}
 	return -1
+}
+
+// Two writes of the same record at the same time — two consumers, two replicas,
+// a for_each with concurrency — used to store it twice under skip, update and
+// replace: an upsert without a unique index is not serialized by the server,
+// so when both find no match, both insert. Only on_conflict = "error" created
+// the index.
+
+func TestConcurrentWritesOfOneKeyStoreOneDocument(t *testing.T) {
+	c := liveMongo(t)
+	ctx := context.Background()
+
+	for _, policy := range []string{"skip", "update", "replace"} {
+		t.Run(policy, func(t *testing.T) {
+			name := "concurrent_" + policy
+			archiveCollection(t, c, name)
+
+			const writers = 32
+			start := make(chan struct{})
+			errs := make(chan error, writers)
+			for i := 0; i < writers; i++ {
+				go func(i int) {
+					<-start
+					_, err := c.Write(ctx, &connector.Data{
+						Target:      name,
+						Payload:     map[string]interface{}{"event_id": "evt-1", "n": i},
+						ConflictKey: []string{"event_id"},
+						OnConflict:  policy,
+					})
+					errs <- err
+				}(i)
+			}
+			close(start)
+			for i := 0; i < writers; i++ {
+				if err := <-errs; err != nil {
+					t.Errorf("write: %v", err)
+				}
+			}
+
+			if got := documentsIn(t, c, name); len(got) != 1 {
+				t.Errorf("%d documents for one key, want 1", len(got))
+			}
+			found, unique := existingUniqueIndex(ctx, c.db.Collection(name), bson.D{{Key: "event_id", Value: 1}})
+			if !found || !unique {
+				t.Errorf("no unique index backs the conflict key under %q", policy)
+			}
+		})
+	}
+}
+
+func TestAUniqueIndexTheOperatorCreatedIsAccepted(t *testing.T) {
+	c := liveMongo(t)
+	ctx := context.Background()
+	archiveCollection(t, c, "operator_index")
+	coll := c.db.Collection("operator_index")
+	if _, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{Key: "sku", Value: 1}},
+		Options: options.Index().SetName("sku_unique").SetUnique(true),
+	}); err != nil {
+		t.Fatalf("creating the operator's index: %v", err)
+	}
+
+	if _, err := c.Write(ctx, &connector.Data{
+		Target: "operator_index", Payload: map[string]interface{}{"sku": "A"},
+		ConflictKey: []string{"sku"}, OnConflict: "update",
+	}); err != nil {
+		t.Errorf("a unique index on the key under another name was refused: %v", err)
+	}
+}
+
+func TestAConflictingIndexOrDuplicatesFailTheWriteSayingWhy(t *testing.T) {
+	c := liveMongo(t)
+	ctx := context.Background()
+
+	t.Run("the index name already taken by other fields", func(t *testing.T) {
+		// What a collection is left with when the conflict key of a flow
+		// writing to it changes.
+		archiveCollection(t, c, "renamed_key")
+		if _, err := c.db.Collection("renamed_key").Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys:    bson.D{{Key: "old_id", Value: 1}},
+			Options: options.Index().SetName(uniqueIndexName).SetUnique(true),
+		}); err != nil {
+			t.Fatalf("creating the index: %v", err)
+		}
+		_, err := c.Write(ctx, &connector.Data{
+			Target: "renamed_key", Payload: map[string]interface{}{"sku": "A"},
+			ConflictKey: []string{"sku"}, OnConflict: "skip",
+		})
+		if err == nil || !strings.Contains(err.Error(), "conflicts with it") {
+			t.Errorf("write = %v, want it refused naming the conflicting index", err)
+		}
+	})
+
+	t.Run("documents that already share a key", func(t *testing.T) {
+		archiveCollection(t, c, "already_duplicated")
+		coll := c.db.Collection("already_duplicated")
+		if _, err := coll.InsertMany(ctx, []interface{}{bson.M{"sku": "A"}, bson.M{"sku": "A"}}); err != nil {
+			t.Fatalf("seeding: %v", err)
+		}
+		_, err := c.Write(ctx, &connector.Data{
+			Target: "already_duplicated", Payload: map[string]interface{}{"sku": "A"},
+			ConflictKey: []string{"sku"}, OnConflict: "update",
+		})
+		if err == nil || !strings.Contains(err.Error(), "remove the duplicates") {
+			t.Errorf("write = %v, want it refused saying the collection holds duplicates", err)
+		}
+	})
 }

@@ -26,6 +26,10 @@ type Connector struct {
 	// write does not ask the server on every message.
 	ttl ttlIndexes
 
+	// unique remembers which collections already have the unique index their
+	// conflict key is backed by.
+	unique uniqueIndexes
+
 	// Connection settings
 	connectTimeout time.Duration
 	maxPoolSize    uint64

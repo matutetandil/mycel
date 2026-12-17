@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **MongoDB `conflict_key` with `on_conflict = "skip"`, `"update"` or `"replace"` stored concurrent writes of the same key twice** (#163). Only `on_conflict = "error"` created the unique index on the key, and MongoDB does not serialize two upserts with the same filter: when both find no match, both insert. Two consumers, two replicas or a `for_each` with `concurrency` writing the same record at once left duplicates — exactly what `conflict_key` is for. Every policy is now backed by the unique index (`mycel_conflict_key`), ensured once per collection; the server retries an upsert that loses the race and Mycel retries once more. A unique index the operator already created on the same fields is used as is; a collection that already holds duplicates, or an index with that name on other fields, fails the write saying what to fix. **Upgrading:** a collection written with those policies may already hold duplicates, and its writes fail until they are removed.
+
 ## [3.14.0] - 2026-12-17
 
 ### Security
