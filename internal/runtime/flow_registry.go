@@ -1991,6 +1991,14 @@ func (h *FlowHandler) hasDestination() bool {
 
 // executeFlowCoreInternal contains the actual flow logic.
 func (h *FlowHandler) executeFlowCoreInternal(ctx context.Context, input map[string]interface{}) (interface{}, error) {
+	// A destination declared optional that has not connected fails the
+	// request at once, rather than handing it to a driver never connected.
+	if h.Dest != nil && h.Connectors != nil && h.Config.To != nil {
+		if err := h.Connectors.Available(h.Config.To.Connector); err != nil {
+			return nil, err
+		}
+	}
+
 	// Determine operation type from the flow config
 	operation := h.resolvedOperation()
 
@@ -3367,9 +3375,9 @@ func (h *FlowHandler) writeToDestination(ctx context.Context, input, basePayload
 	}
 
 	// Get the destination connector
-	destConn, err := h.Connectors.Get(destConfig.Connector)
+	destConn, err := h.Connectors.Use(destConfig.Connector)
 	if err != nil {
-		return nil, fmt.Errorf("connector not found: %s: %w", destConfig.Connector, err)
+		return nil, fmt.Errorf("destination %s: %w", destConfig.Connector, err)
 	}
 
 	// Determine payload: use per-destination transform or base payload
@@ -4002,7 +4010,7 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 		}
 
 		// Get the connector for this step
-		conn, err := h.Connectors.Get(step.Connector)
+		conn, err := h.Connectors.Use(step.Connector)
 		if err != nil {
 			if value, absorbed := h.absorbStepError(ctx, step, "connector not found", err); absorbed {
 				stepResults[step.Name] = value
@@ -4231,9 +4239,9 @@ func (h *FlowHandler) executeEnrichmentsCore(ctx context.Context, input map[stri
 
 	for _, enrich := range enrichments {
 		// Get the connector for this enrichment
-		conn, err := h.Connectors.Get(enrich.Connector)
+		conn, err := h.Connectors.Use(enrich.Connector)
 		if err != nil {
-			return nil, fmt.Errorf("enrich %s: connector not found: %w", enrich.Name, err)
+			return nil, fmt.Errorf("enrich %s: %w", enrich.Name, err)
 		}
 
 		// Build params by evaluating CEL expressions

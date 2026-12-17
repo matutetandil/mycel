@@ -44,6 +44,31 @@ connector "NAME" {
 
 The connector name is how flows reference it: `connector = "NAME"` in a flow's `from` or `to` block.
 
+### Optional Connectors
+
+A connector the service does not depend on — the destination of side effects such as audit records or events written by an [async aspect](aspects.md#async-aspects) — can be declared `optional`:
+
+```hcl
+connector "events_db" {
+  type     = "database"
+  driver   = "mongodb"
+  uri      = env("EVENTS_MONGO_URI")
+  database = "events"
+  optional = true
+}
+```
+
+Without it, every connector counts the same: one that cannot connect stops startup, and one that is down makes `/health/ready` return 503, so an outage of the event store takes down a service that only writes to it in the background. With `optional = true`:
+
+- **Startup:** a failed connection is logged as a warning and retried in the background with backoff (1s, doubling up to 30s); the service starts without it. A connector that is also a source (a queue consumer, a server) is started once it connects.
+- **Readiness:** it is not part of `/health/ready`. `/health` still lists it, as `degraded` with the reason, and returns 200.
+- **While it is down:** every use of it — an aspect action, a step, a destination, an enrich — fails at once with "connector … is unavailable", instead of waiting for a driver timeout. An async aspect logs and counts that like any other failure.
+- **Metric:** `mycel_connector_connected{connector}` is 1 once it is connected and 0 while it retries.
+
+`mycel validate` warns when a flow's `from`, `to` or a `step` uses an optional connector: those requests depend on something declared as not required, and fail while it is down.
+
+Optional covers a connector that cannot connect **at startup**. One that connected and drops later is handled as before, by its driver's own reconnects.
+
 ## Common Connectors
 
 ### REST Server

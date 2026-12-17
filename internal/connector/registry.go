@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	"github.com/matutetandil/mycel/v3/internal/metrics"
 )
 
 // Factory creates connectors based on configuration.
@@ -22,6 +24,9 @@ type Registry struct {
 	mu         sync.RWMutex
 	factories  []Factory
 	connectors map[string]Connector
+
+	// opt tracks connectors declared optional and which of them are down.
+	opt optionalState
 }
 
 // NewRegistry creates a new connector registry.
@@ -88,6 +93,13 @@ func (r *Registry) Register(ctx context.Context, config *Config) error {
 		return fmt.Errorf("connector %s already registered", config.Name)
 	}
 
+	if config.Optional {
+		r.opt.mu.Lock()
+		r.opt.init()
+		r.opt.optional[config.Name] = true
+		r.opt.mu.Unlock()
+	}
+
 	r.connectors[config.Name] = conn
 	return nil
 }
@@ -139,7 +151,14 @@ func (r *Registry) ConnectAll(ctx context.Context) error {
 
 	for name, conn := range r.connectors {
 		if err := conn.Connect(ctx); err != nil {
+			if r.IsOptional(name) {
+				r.connectOptional(name, conn, err)
+				continue
+			}
 			return fmt.Errorf("failed to connect %s: %w", name, err)
+		}
+		if r.IsOptional(name) {
+			metrics.Default().SetConnectorConnected(name, true)
 		}
 	}
 	return nil
@@ -154,6 +173,10 @@ func (r *Registry) ConnectAll(ctx context.Context) error {
 // every connector's worst case, which for a service holding a dozen of them is
 // how a shutdown ends up outliving its grace period.
 func (r *Registry) CloseAll(ctx context.Context) error {
+	// Background reconnects first: one finishing now would connect what is
+	// about to be closed.
+	r.stopRetries()
+
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -163,6 +186,12 @@ func (r *Registry) CloseAll(ctx context.Context) error {
 		lastErr error
 	)
 	for name, conn := range r.connectors {
+		if r.neverConnected(name) {
+			// An optional connector that never connected has nothing open,
+			// and a driver asked to close a client it never built may not
+			// expect it.
+			continue
+		}
 		wg.Add(1)
 		go func(name string, conn Connector) {
 			defer wg.Done()

@@ -125,6 +125,9 @@ func acceptedBy(provider schema.ConnectorSchemaProvider) map[string]bool {
 			walk(prefix+child.Type+".", child)
 		}
 	}
+	// What every connector reads, whatever its type: type, driver, profiles,
+	// optional. The runtime reads these, not the driver.
+	walk("", schema.BaseConnectorSchema())
 	walk("", provider.ConnectorSchema())
 
 	if source := provider.SourceSchema(); source != nil {

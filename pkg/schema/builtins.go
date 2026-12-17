@@ -538,6 +538,7 @@ func BaseConnectorSchema() Block {
 		Attrs: []Attr{
 			{Name: "type", Doc: "Connector type", Type: TypeString, Required: true, Values: connectorTypes()},
 			{Name: "driver", Doc: "Driver for the connector type", Type: TypeString},
+			{Name: "optional", Doc: "The service does not depend on it: a failed connection is retried in the background instead of stopping startup, and it is left out of /health/ready", Type: TypeBool},
 			// Profiles: one connector that resolves to different backends.
 			{Name: "select", Doc: "CEL expression naming the profile to use", Type: TypeString},
 			{Name: "default", Doc: "Profile used when select names none", Type: TypeString},

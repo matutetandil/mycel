@@ -27,7 +27,10 @@ type Registry struct {
 	RequestsInFlight *prometheus.GaugeVec
 
 	// Connector metrics
-	ConnectorHealth     *prometheus.GaugeVec
+	ConnectorHealth *prometheus.GaugeVec
+	// ConnectorConnected is 1 while an optional connector is connected and 0
+	// while it is retrying in the background.
+	ConnectorConnected  *prometheus.GaugeVec
 	ConnectorOperations *prometheus.CounterVec
 	ConnectorLatency    *prometheus.HistogramVec
 
@@ -134,6 +137,13 @@ func NewRegistry(serviceName, version, mycelVersion, environment string) *Regist
 		),
 
 		// Connector metrics
+		ConnectorConnected: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Name: "mycel_connector_connected",
+				Help: "Whether an optional connector is connected (1) or retrying in the background (0)",
+			},
+			[]string{"connector"},
+		),
 		ConnectorHealth: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "mycel_connector_health",
@@ -517,6 +527,7 @@ func NewRegistry(serviceName, version, mycelVersion, environment string) *Regist
 		r.MessagesUndispatched,
 		r.FlowDrops,
 		r.StepErrorsAbsorbed,
+		r.ConnectorConnected,
 		r.AspectAsyncRuns,
 		r.AspectAsyncDuration,
 		r.AspectAsyncDropped,
@@ -593,6 +604,15 @@ func (r *Registry) SetConnectorHealth(name, connType string, healthy bool) {
 		val = 1.0
 	}
 	r.ConnectorHealth.WithLabelValues(name, connType).Set(val)
+}
+
+// SetConnectorConnected records whether an optional connector is connected.
+func (r *Registry) SetConnectorConnected(name string, connected bool) {
+	val := 0.0
+	if connected {
+		val = 1.0
+	}
+	r.ConnectorConnected.WithLabelValues(name).Set(val)
 }
 
 // RecordConnectorOperation records a connector operation.

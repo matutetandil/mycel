@@ -148,6 +148,7 @@ log. Worth an alert:
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
 | `mycel_connector_health` | Gauge | connector, type | Health status (1=healthy) |
+| `mycel_connector_connected` | Gauge | connector | An [optional](../core-concepts/connectors.md#optional-connectors) connector: 1 connected, 0 retrying in the background |
 | `mycel_connector_operations_total` | Counter | connector, type, operation, status | Operations count |
 | `mycel_connector_latency_seconds` | Histogram | connector, type, operation | Operation latency |
 
@@ -343,7 +344,7 @@ Response:
 
 ### Readiness Probe (`/health/ready`)
 
-Checks if service is ready to receive traffic (all connectors healthy).
+Checks if service is ready to receive traffic (all connectors healthy). A connector declared [`optional`](../core-concepts/connectors.md#optional-connectors) is not part of it; when one is down, `/health` reports it `degraded` and still returns 200.
 
 ```bash
 curl http://localhost:3000/health/ready

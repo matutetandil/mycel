@@ -217,6 +217,12 @@ type Config struct {
 	// Operations are named operations defined on this connector.
 	Operations []*OperationDef
 
+	// Optional marks a connector the service does not depend on — the
+	// destination of side effects such as async aspects. A failed connection
+	// does not stop the service from starting (it is retried in the
+	// background), and the connector is left out of readiness.
+	Optional bool
+
 	// Environment is the runtime environment (development, staging, production).
 	// Injected by the runtime for environment-aware defaults.
 	Environment string
