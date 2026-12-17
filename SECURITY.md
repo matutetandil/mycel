@@ -11,8 +11,8 @@ number is allowed to change.
 
 | Version | Supported |
 |---|---|
-| 3.13.x | Yes |
-| < 3.13 | No |
+| 3.14.x | Yes |
+| < 3.14 | No |
 
 ## Vulnerabilities in dependencies
 
