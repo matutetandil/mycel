@@ -67,6 +67,8 @@ sqlite3 audit_logs.db "SELECT flow, operation, target, affected FROM audit_logs"
 
 The `request_log` aspect appends to `request_logs` in the same database on
 every request, and `error_logger` appends to `error_logs` when a flow fails.
+`error_logger` is `async = true`: the failed request's response does not wait
+for the write, which lands a moment later.
 
 ## Files
 

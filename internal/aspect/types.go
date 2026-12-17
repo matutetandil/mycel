@@ -1,6 +1,9 @@
 package aspect
 
 import (
+	"fmt"
+	"time"
+
 	"github.com/matutetandil/mycel/v3/internal/connector"
 )
 
@@ -64,6 +67,15 @@ type Config struct {
 
 	// CircuitBreaker defines circuit breaker behavior (for around aspects).
 	CircuitBreaker *CircuitBreakerConfig
+
+	// Async runs the aspect off the request path: the response is returned
+	// without waiting for it. Valid on after, on_error and on_drop, which only
+	// produce side effects.
+	Async bool
+
+	// Timeout bounds one run of an async aspect (e.g. "2s"). Defaults to
+	// DefaultAsyncTimeout.
+	Timeout string
 }
 
 // ActionConfig defines an action to perform.
@@ -231,11 +243,46 @@ func (c *Config) Validate() error {
 		return &ValidationError{Field: "response", Message: "response block is only valid for 'after' aspects"}
 	}
 
+	if err := c.validateAsync(hasResponse); err != nil {
+		return err
+	}
+
 	// Around aspects typically use cache or circuit breaker
 	if c.When == Around && !hasCache && !hasCircuitBreaker {
 		// This is a warning, not an error - around can be used for other purposes
 	}
 
+	return nil
+}
+
+// validateAsync checks the async attributes. An aspect that runs before or
+// around the flow changes what the flow does, so it cannot happen later; a
+// response block edits an answer that async has already sent; and a timeout
+// on an aspect that is not async would be read by nothing.
+func (c *Config) validateAsync(hasResponse bool) error {
+	if c.Async {
+		switch c.When {
+		case After, OnError, OnDrop:
+		default:
+			return &ValidationError{Field: "async", Message: fmt.Sprintf(
+				"async is only valid on 'after', 'on_error' and 'on_drop' aspects: a %q aspect changes the flow's input or execution, so it cannot run once the response is gone", c.When)}
+		}
+		if hasResponse {
+			return &ValidationError{Field: "async", Message: "an async aspect cannot have a response block: the response is sent before the aspect runs"}
+		}
+	}
+	if c.Timeout != "" {
+		if !c.Async {
+			return &ValidationError{Field: "timeout", Message: "timeout bounds an async aspect, and this one is not async (add async = true, or remove timeout)"}
+		}
+		d, err := time.ParseDuration(c.Timeout)
+		if err != nil {
+			return &ValidationError{Field: "timeout", Message: fmt.Sprintf("%q is not a duration (e.g. \"2s\", \"500ms\")", c.Timeout)}
+		}
+		if d <= 0 {
+			return &ValidationError{Field: "timeout", Message: fmt.Sprintf("%q must be longer than zero", c.Timeout)}
+		}
+	}
 	return nil
 }
 

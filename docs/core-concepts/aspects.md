@@ -150,6 +150,49 @@ The `response` block supports two types of enrichment:
 
 The `response` block is only valid for `after` aspects. An aspect can have both an `action` and a `response` block — the action runs as a side-effect and the response enriches the output.
 
+## Async Aspects
+
+An `after`, `on_error` or `on_drop` aspect only produces side effects: a failed action is logged and never changes the response. By default it still runs inside the request, so its **latency** is the caller's: a slow or unreachable connector behind an audit insert makes every matched request wait for it, up to the connector's own timeout.
+
+`async = true` takes the aspect off the request path. The response is returned without waiting for it:
+
+```hcl
+aspect "listing_served" {
+  when    = "after"
+  on      = ["*_products"]
+  async   = true
+  timeout = "2s"   # optional, default 5s
+
+  action {
+    connector = "events_db"
+    operation = "INSERT listing_events"
+    transform {
+      flow      = "_flow"
+      timestamp = "_timestamp"
+      total     = "result.data[0].total_count"
+    }
+  }
+}
+```
+
+How it runs:
+
+- **Same inputs.** The aspect sees `input`, `result`, `error`, `drop`, `_flow`, `_timestamp`… exactly as a synchronous one would, copied when the flow finishes. Its `if` is evaluated in the background too.
+- **Its own deadline.** The request's context is gone once the response is written, so the run keeps its values (trace, logger) but not its cancellation, and gets `timeout` (default `5s`) of its own, counted from when it starts, not from when it was queued.
+- **Bounded.** Each async aspect has its own pool: 16 runs at a time and up to 1024 waiting. When the queue is full, the run is **dropped** rather than making the request wait — logged as `async aspect dropped` and counted. One aspect's stuck destination cannot hold back another's.
+- **Draining.** On shutdown, pending runs get up to the shutdown timeout to finish before connectors are closed, so a deploy does not lose the last events; what is still running then is cancelled. A hot reload drains the replaced configuration's aspects the same way.
+- **Queues.** On a message-driven flow, an async aspect never holds back the ack — the disposition was already independent of the aspect's outcome.
+
+Rules, checked by `mycel validate` and at start:
+
+- `async` is valid on `after`, `on_error` and `on_drop` only. `before` and `around` change the flow's input or execution and cannot happen later.
+- An async aspect cannot have a `response` block: the response is already sent.
+- `timeout` is only valid with `async = true`.
+
+`invalidate` on an async aspect is allowed, and is **eventually consistent**: a request that arrives right after the write may still read the stale entry. Keep invalidation synchronous (the default) when that matters.
+
+Because nothing about the request shows that an async aspect failed, watch its metrics: `mycel_aspect_async_runs_total{aspect,status}`, `mycel_aspect_async_duration_seconds{aspect}` and `mycel_aspect_async_dropped_total{aspect}` (see [Observability](../guides/observability.md)).
+
 ## Pattern Matching
 
 The `on` attribute accepts glob patterns matching flow names:

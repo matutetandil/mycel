@@ -44,6 +44,12 @@ type Registry struct {
 	// "default" turned into a value instead of failing the flow.
 	StepErrorsAbsorbed *prometheus.CounterVec
 
+	// Async aspects: runs by outcome, how long they took, and the runs dropped
+	// because the aspect's queue was full or the service was stopping.
+	AspectAsyncRuns     *prometheus.CounterVec
+	AspectAsyncDuration *prometheus.HistogramVec
+	AspectAsyncDropped  *prometheus.CounterVec
+
 	// FlowStats derives fastest/slowest/average/throughput over successful
 	// executions only — see flowstats.go for why the histogram cannot.
 	FlowStats *FlowStats
@@ -212,6 +218,31 @@ func NewRegistry(serviceName, version, mycelVersion, environment string) *Regist
 				Help: "Step failures absorbed by on_error = skip or default instead of failing the flow",
 			},
 			[]string{"flow", "step", "connector", "on_error"},
+		),
+		// Async aspects run after the response is sent, so nothing about the
+		// request shows that they failed or were dropped. These do. Labelled
+		// by aspect name, which the configuration bounds.
+		AspectAsyncRuns: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "mycel_aspect_async_runs_total",
+				Help: "Runs of async aspects, by outcome (success or error)",
+			},
+			[]string{"aspect", "status"},
+		),
+		AspectAsyncDuration: prometheus.NewHistogramVec(
+			prometheus.HistogramOpts{
+				Name:    "mycel_aspect_async_duration_seconds",
+				Help:    "How long a run of an async aspect took, queue time excluded",
+				Buckets: prometheus.DefBuckets,
+			},
+			[]string{"aspect"},
+		),
+		AspectAsyncDropped: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "mycel_aspect_async_dropped_total",
+				Help: "Runs of async aspects dropped because the aspect's queue was full or the service was stopping",
+			},
+			[]string{"aspect"},
 		),
 		FlowStats: NewFlowStats(),
 
@@ -486,6 +517,9 @@ func NewRegistry(serviceName, version, mycelVersion, environment string) *Regist
 		r.MessagesUndispatched,
 		r.FlowDrops,
 		r.StepErrorsAbsorbed,
+		r.AspectAsyncRuns,
+		r.AspectAsyncDuration,
+		r.AspectAsyncDropped,
 		r.FlowStats,
 		r.FlowExecutions,
 		r.FlowDuration,
@@ -608,6 +642,18 @@ func (r *Registry) RecordFlowDrop(flow, reason string) {
 // value. onError is "skip" or "default".
 func (r *Registry) RecordStepErrorAbsorbed(flow, step, connector, onError string) {
 	r.StepErrorsAbsorbed.WithLabelValues(flow, step, connector, onError).Inc()
+}
+
+// RecordAspectAsyncRun records one finished run of an async aspect. status is
+// "success" or "error".
+func (r *Registry) RecordAspectAsyncRun(aspect, status string, duration time.Duration) {
+	r.AspectAsyncRuns.WithLabelValues(aspect, status).Inc()
+	r.AspectAsyncDuration.WithLabelValues(aspect).Observe(duration.Seconds())
+}
+
+// RecordAspectAsyncDropped records a run of an async aspect that never ran.
+func (r *Registry) RecordAspectAsyncDropped(aspect string) {
+	r.AspectAsyncDropped.WithLabelValues(aspect).Inc()
 }
 
 // RecordFlowError records a flow error.

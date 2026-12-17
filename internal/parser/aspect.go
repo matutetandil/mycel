@@ -17,6 +17,8 @@ func parseAspectBlock(block *hcl.Block, ctx *hcl.EvalContext) (*aspect.Config, e
 			{Name: "when", Required: true},
 			{Name: "if"},
 			{Name: "priority"},
+			{Name: "async"},
+			{Name: "timeout"},
 		},
 		Blocks: []hcl.BlockHeaderSchema{
 			{Type: "action"},
@@ -76,6 +78,28 @@ func parseAspectBlock(block *hcl.Block, ctx *hcl.EvalContext) (*aspect.Config, e
 			return nil, fmt.Errorf("aspect 'priority' error: %s", err)
 		}
 		config.Priority = priority
+	}
+
+	// Parse "async" attribute (optional)
+	if attr, ok := content.Attributes["async"]; ok {
+		val, diags := attr.Expr.Value(ctx)
+		if diags.HasErrors() {
+			return nil, fmt.Errorf("aspect 'async' error: %s", diags.Error())
+		}
+		async, err := boolValue("async", val)
+		if err != nil {
+			return nil, fmt.Errorf("aspect 'async' error: %s", err)
+		}
+		config.Async = async
+	}
+
+	// Parse "timeout" attribute (optional, async aspects only)
+	if attr, ok := content.Attributes["timeout"]; ok {
+		val, diags := attr.Expr.Value(ctx)
+		if diags.HasErrors() {
+			return nil, fmt.Errorf("aspect 'timeout' error: %s", diags.Error())
+		}
+		config.Timeout = stringOrEmpty(val)
 	}
 
 	// Parse nested blocks
