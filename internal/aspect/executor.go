@@ -44,6 +44,9 @@ type Executor struct {
 	// Circuit breakers by name
 	circuitBreakers   map[string]*circuitbreaker.Breaker
 	circuitBreakersMu sync.RWMutex
+
+	// async runs the aspects marked async = true, off the request path.
+	async *asyncPool
 }
 
 // NewExecutor creates a new aspect executor.
@@ -59,6 +62,7 @@ func NewExecutor(registry *Registry, connectors *connector.Registry) (*Executor,
 		connectors:      connectors,
 		rateLimiters:    make(map[string]*ratelimit.Limiter),
 		circuitBreakers: make(map[string]*circuitbreaker.Breaker),
+		async:           newAsyncPool(),
 	}, nil
 }
 
@@ -246,32 +250,25 @@ func (e *Executor) executeAfter(ctx context.Context, aspects []*Config, input ma
 	for i := len(aspects) - 1; i >= 0; i-- {
 		asp := aspects[i]
 
+		if asp.Async {
+			// Copied now: the rows are the ones later aspects enrich and the
+			// caller shapes, and the run happens after both.
+			in, res := snapshotInput(input), snapshotResult(result)
+			e.submitAsync(ctx, asp, in, func(runCtx context.Context) error {
+				if !e.evaluateCondition(runCtx, asp, in, res, nil, nil) {
+					return nil
+				}
+				return e.afterSideEffects(runCtx, asp, in, res)
+			})
+			continue
+		}
+
 		// Check condition
 		if !e.evaluateCondition(ctx, asp, input, result, flowErr, nil) {
 			continue
 		}
 
-		slog.Debug("executing after aspect",
-			"aspect", asp.Name,
-			"flow", input["_flow"])
-
-		// Execute action if present
-		if asp.Action != nil {
-			if err := e.executeAction(ctx, asp.Action, input, result); err != nil {
-				slog.Warn("after aspect action error",
-					"aspect", asp.Name,
-					"error", err)
-			}
-		}
-
-		// Execute invalidate if present
-		if asp.Invalidate != nil {
-			if err := e.executeInvalidate(ctx, asp.Invalidate, input, result); err != nil {
-				slog.Warn("after aspect invalidate error",
-					"aspect", asp.Name,
-					"error", err)
-			}
-		}
+		_ = e.afterSideEffects(ctx, asp, input, result)
 
 		// Apply response enrichment if present
 		if asp.Response != nil {
@@ -282,12 +279,84 @@ func (e *Executor) executeAfter(ctx context.Context, aspects []*Config, input ma
 	return result, nil
 }
 
+// afterSideEffects runs what an after aspect does besides shaping the
+// response: its action and its invalidation. Failures are logged here and
+// returned only so an async run can be counted as failed.
+func (e *Executor) afterSideEffects(ctx context.Context, asp *Config, input map[string]interface{}, result *connector.Result) error {
+	slog.Debug("executing after aspect",
+		"aspect", asp.Name,
+		"flow", input["_flow"],
+		"async", asp.Async)
+
+	var errs []error
+	if asp.Action != nil {
+		if err := e.executeAction(ctx, asp.Action, input, result); err != nil {
+			slog.Warn("after aspect action error",
+				"aspect", asp.Name,
+				"async", asp.Async,
+				"error", err)
+			errs = append(errs, err)
+		}
+	}
+	if asp.Invalidate != nil {
+		if err := e.executeInvalidate(ctx, asp.Invalidate, input, result); err != nil {
+			slog.Warn("after aspect invalidate error",
+				"aspect", asp.Name,
+				"async", asp.Async,
+				"error", err)
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// submitAsync hands one run of an async aspect to the executor's pool.
+func (e *Executor) submitAsync(ctx context.Context, asp *Config, input map[string]interface{}, run func(context.Context) error) {
+	flowName, _ := input["_flow"].(string)
+	e.async.submit(asp, flowName, ctx, run)
+}
+
+// Drain stops accepting async aspect runs and waits for the pending ones, up
+// to ctx's deadline; what is still running then is cancelled. The runtime
+// calls it before closing the connectors those runs write to — on shutdown,
+// and for the configuration a reload replaces.
+func (e *Executor) Drain(ctx context.Context) error {
+	if e == nil || e.async == nil {
+		return nil
+	}
+	return e.async.drain(ctx)
+}
+
+// Drained reports whether Drain has been called: the executor no longer takes
+// async runs.
+func (e *Executor) Drained() bool {
+	if e == nil || e.async == nil {
+		return false
+	}
+	e.async.mu.Lock()
+	defer e.async.mu.Unlock()
+	return e.async.closed
+}
+
 // executeOnError executes all on_error aspects when a flow fails.
 func (e *Executor) executeOnError(ctx context.Context, aspects []*Config, input map[string]interface{}, result *connector.Result, flowErr error) error {
 	// Build structured error info once for all aspects
 	errorInfo := buildErrorInfo(flowErr)
 
 	for _, aspect := range aspects {
+		if aspect.Async {
+			asp := aspect
+			in, res := snapshotInput(input), snapshotResult(result)
+			info := snapshotInput(errorInfo)
+			e.submitAsync(ctx, asp, in, func(runCtx context.Context) error {
+				if !e.evaluateCondition(runCtx, asp, in, res, flowErr, nil) {
+					return nil
+				}
+				return e.onErrorAction(runCtx, asp, in, res, info)
+			})
+			continue
+		}
+
 		// Check condition (error is always available for on_error aspects)
 		if !e.evaluateCondition(ctx, aspect, input, result, flowErr, nil) {
 			continue
@@ -298,23 +367,31 @@ func (e *Executor) executeOnError(ctx context.Context, aspects []*Config, input 
 			"flow", input["_flow"],
 			"error", flowErr)
 
-		// Execute action if present
-		if aspect.Action != nil {
-			// Add error info to input for transform expressions
-			errorInput := make(map[string]interface{})
-			for k, v := range input {
-				errorInput[k] = v
-			}
-			errorInput["error"] = errorInfo
-
-			if err := e.executeAction(ctx, aspect.Action, errorInput, result); err != nil {
-				slog.Warn("on_error aspect action error",
-					"aspect", aspect.Name,
-					"error", err)
-			}
-		}
+		_ = e.onErrorAction(ctx, aspect, input, result, errorInfo)
 	}
 
+	return nil
+}
+
+// onErrorAction runs an on_error aspect's action with the error bound.
+func (e *Executor) onErrorAction(ctx context.Context, aspect *Config, input map[string]interface{}, result *connector.Result, errorInfo map[string]interface{}) error {
+	if aspect.Action == nil {
+		return nil
+	}
+	// Add error info to input for transform expressions
+	errorInput := make(map[string]interface{}, len(input)+1)
+	for k, v := range input {
+		errorInput[k] = v
+	}
+	errorInput["error"] = errorInfo
+
+	if err := e.executeAction(ctx, aspect.Action, errorInput, result); err != nil {
+		slog.Warn("on_error aspect action error",
+			"aspect", aspect.Name,
+			"async", aspect.Async,
+			"error", err)
+		return err
+	}
 	return nil
 }
 
@@ -330,6 +407,18 @@ func (e *Executor) executeOnDrop(ctx context.Context, aspects []*Config, input m
 	dropInfo := buildDropInfo(dropResult)
 
 	for _, aspect := range aspects {
+		if aspect.Async {
+			asp := aspect
+			in, info := snapshotInput(input), snapshotInput(dropInfo)
+			e.submitAsync(ctx, asp, in, func(runCtx context.Context) error {
+				if !e.evaluateCondition(runCtx, asp, in, nil, nil, info) {
+					return nil
+				}
+				return e.onDropAction(runCtx, asp, in, info)
+			})
+			continue
+		}
+
 		if !e.evaluateCondition(ctx, aspect, input, nil, nil, dropInfo) {
 			continue
 		}
@@ -340,21 +429,30 @@ func (e *Executor) executeOnDrop(ctx context.Context, aspects []*Config, input m
 			"reason", dropInfo["reason"],
 			"policy", dropInfo["policy"])
 
-		if aspect.Action != nil {
-			dropInput := make(map[string]interface{}, len(input)+1)
-			for k, v := range input {
-				dropInput[k] = v
-			}
-			dropInput["drop"] = dropInfo
-
-			if err := e.executeAction(ctx, aspect.Action, dropInput, nil); err != nil {
-				slog.Warn("on_drop aspect action error",
-					"aspect", aspect.Name,
-					"error", err)
-			}
-		}
+		_ = e.onDropAction(ctx, aspect, input, dropInfo)
 	}
 
+	return nil
+}
+
+// onDropAction runs an on_drop aspect's action with the drop bound.
+func (e *Executor) onDropAction(ctx context.Context, aspect *Config, input map[string]interface{}, dropInfo map[string]interface{}) error {
+	if aspect.Action == nil {
+		return nil
+	}
+	dropInput := make(map[string]interface{}, len(input)+1)
+	for k, v := range input {
+		dropInput[k] = v
+	}
+	dropInput["drop"] = dropInfo
+
+	if err := e.executeAction(ctx, aspect.Action, dropInput, nil); err != nil {
+		slog.Warn("on_drop aspect action error",
+			"aspect", aspect.Name,
+			"async", aspect.Async,
+			"error", err)
+		return err
+	}
 	return nil
 }
 

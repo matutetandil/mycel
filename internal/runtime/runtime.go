@@ -2394,6 +2394,14 @@ func (r *Runtime) shutdownSteps(ctx context.Context) error {
 		}
 	}
 
+	// Let async aspects finish what they were handed before the connectors
+	// they write to are closed, so a deploy does not lose the last events.
+	// Bounded by the shutdown deadline; what is still running then is
+	// cancelled.
+	if err := r.aspectExecutor.Drain(ctx); err != nil {
+		r.logger.Warn("async aspects still running at shutdown were cancelled", "error", err)
+	}
+
 	// Flush and stop the OpenTelemetry tracer provider (no-op when tracing off).
 	if r.traceShutdown != nil {
 		if err := r.traceShutdown(ctx); err != nil {
@@ -2477,8 +2485,32 @@ type RateLimitRegistrar interface {
 	SetRateLimiter(rl *ratelimit.Limiter)
 }
 
+// drainReplacedAspects drains the async aspects of a configuration a reload
+// replaced, bounded by the shutdown timeout so a stuck destination cannot
+// hold the reload.
+func (r *Runtime) drainReplacedAspects(ctx context.Context, replaced *aspect.Executor) {
+	if replaced == nil || replaced == r.aspectExecutor {
+		return
+	}
+	timeout := r.shutdownTimeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	drainCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := replaced.Drain(drainCtx); err != nil {
+		r.logger.Warn("async aspects of the replaced configuration were cancelled", "error", err)
+	}
+}
+
 // initAspects creates the aspect executor after connectors are ready.
 func (r *Runtime) initAspects() error {
+	// A reload builds the executor anew. Left as it was, a reload that removed
+	// every aspect kept the previous executor — with the aspects just deleted
+	// and the connectors the reload is about to close — and the flows it
+	// registered next went on running them.
+	r.aspectExecutor = nil
+
 	// Skip if no aspects configured
 	if r.aspectRegistry.Count() == 0 {
 		return nil
@@ -2819,6 +2851,10 @@ func (r *Runtime) hotReloadSwitch(ctx context.Context) error {
 	// The new configuration stands up, so the old one can go. Until this line
 	// the service was still serving it, which is what makes a failed reload
 	// harmless rather than fatal.
+	//
+	// Its async aspects go first: they write through the connectors about to
+	// be closed, and their workers would otherwise outlive the configuration.
+	r.drainReplacedAspects(ctx, previous.aspectExecutor)
 	if err := previous.connectors.CloseAll(ctx); err != nil {
 		r.logger.Warn("some connectors failed to close during reload", "error", err)
 	}

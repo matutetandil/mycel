@@ -642,6 +642,8 @@ func AspectSchema() Block {
 			{Name: "when", Doc: "When to execute", Type: TypeString, Required: true, Values: []string{"before", "after", "around", "on_error", "on_drop"}},
 			{Name: "if", Doc: "CEL condition for conditional execution", Type: TypeString},
 			{Name: "priority", Doc: "Execution priority (lower = first)", Type: TypeNumber},
+			{Name: "async", Doc: "Run off the request path: the response does not wait for the aspect (after, on_error, on_drop only)", Type: TypeBool},
+			{Name: "timeout", Doc: "How long one run of an async aspect may take (default 5s)", Type: TypeDuration},
 		},
 		Children: []Block{
 			// target and operation are read by the parser and were missing

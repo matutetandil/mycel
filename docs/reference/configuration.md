@@ -1479,10 +1479,13 @@ Cross-cutting concerns applied via flow name patterns:
 
 ```hcl
 aspect "NAME" {
-  when = "after"         # "before", "after", "around", "on_error"
+  when = "after"         # "before", "after", "around", "on_error", "on_drop"
   on   = ["create_*", "update_*"]  # Flow name patterns (glob syntax)
 
   if = "result.affected > 0"       # Optional CEL condition
+
+  async   = true                   # Optional: don't hold the response (after, on_error, on_drop)
+  timeout = "2s"                   # Optional, async only: bound on one run (default 5s)
 
   action {
     connector = "audit_db"          # Target connector (mutually exclusive with "flow")
@@ -1497,6 +1500,8 @@ aspect "NAME" {
   }
 }
 ```
+
+With `async = true` the aspect runs in the background after the response is returned, with the same inputs copied when the flow finished, its own `timeout`, and a bounded per-aspect queue that drops (and counts) runs when full. An async aspect cannot have a `response` block; `async` on `before`/`around` and `timeout` without `async` are refused. See [Async Aspects](../core-concepts/aspects.md#async-aspects).
 
 An `after` aspect's `if`, `action`, `invalidate` and `response` see `result.affected`, `result.data` and `result.captured` (what the flow's `transaction` captured, `{}` when nothing). `output` and `ctx` are bound empty in an aspect: the transform output is not available there.
 

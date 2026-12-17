@@ -32,6 +32,9 @@ Mycel exposes metrics in Prometheus format at `/metrics`.
 | `mycel_flow_executions_total` | Counter | flow, status | Flow executions — `success`, `error` or `dropped` |
 | `mycel_flow_drops_total` | Counter | flow, reason | Messages a gate declined, by gate |
 | `mycel_step_errors_skipped_total` | Counter | flow, step, connector, on_error | Step failures that `on_error = "skip"` or `"default"` absorbed instead of failing the flow |
+| `mycel_aspect_async_runs_total` | Counter | aspect, status | Runs of `async` aspects — `success` or `error` |
+| `mycel_aspect_async_duration_seconds` | Histogram | aspect | How long a run of an `async` aspect took (queue time excluded) |
+| `mycel_aspect_async_dropped_total` | Counter | aspect | `async` aspect runs dropped because the aspect's queue was full or the service was stopping |
 | `mycel_flow_duration_seconds` | Histogram | flow | Flow execution duration (all executions) |
 | `mycel_flow_errors_total` | Counter | flow, error_type | Flow errors by type |
 | `mycel_flow_duration_fastest_seconds` | Gauge | flow | Fastest successful execution since start |

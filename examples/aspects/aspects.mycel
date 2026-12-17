@@ -110,6 +110,13 @@ aspect "error_logger" {
   on   = ["*"]
   when = "on_error"
 
+  # Recording a failure must not slow down the response that reports it:
+  # async runs the action after the response is returned, bounded by its own
+  # timeout and a per-aspect queue (full queue = the run is dropped and counted
+  # in mycel_aspect_async_dropped_total).
+  async   = true
+  timeout = "2s"
+
   action {
     connector = "audit_db"
     target    = "error_logs"
