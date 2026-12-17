@@ -251,13 +251,16 @@ func (e *Executor) executeAfter(ctx context.Context, aspects []*Config, input ma
 		asp := aspects[i]
 
 		if asp.Async {
+			// The condition is decided here, on data already in memory: a run
+			// that would do nothing must not be copied, take a queue slot or
+			// count as a run.
+			if !e.evaluateCondition(ctx, asp, input, result, flowErr, nil) {
+				continue
+			}
 			// Copied now: the rows are the ones later aspects enrich and the
 			// caller shapes, and the run happens after both.
 			in, res := snapshotInput(input), snapshotResult(result)
 			e.submitAsync(ctx, asp, in, func(runCtx context.Context) error {
-				if !e.evaluateCondition(runCtx, asp, in, res, nil, nil) {
-					return nil
-				}
 				return e.afterSideEffects(runCtx, asp, in, res)
 			})
 			continue
@@ -346,12 +349,12 @@ func (e *Executor) executeOnError(ctx context.Context, aspects []*Config, input 
 	for _, aspect := range aspects {
 		if aspect.Async {
 			asp := aspect
+			if !e.evaluateCondition(ctx, asp, input, result, flowErr, nil) {
+				continue
+			}
 			in, res := snapshotInput(input), snapshotResult(result)
 			info := snapshotInput(errorInfo)
 			e.submitAsync(ctx, asp, in, func(runCtx context.Context) error {
-				if !e.evaluateCondition(runCtx, asp, in, res, flowErr, nil) {
-					return nil
-				}
 				return e.onErrorAction(runCtx, asp, in, res, info)
 			})
 			continue
@@ -409,11 +412,11 @@ func (e *Executor) executeOnDrop(ctx context.Context, aspects []*Config, input m
 	for _, aspect := range aspects {
 		if aspect.Async {
 			asp := aspect
+			if !e.evaluateCondition(ctx, asp, input, nil, nil, dropInfo) {
+				continue
+			}
 			in, info := snapshotInput(input), snapshotInput(dropInfo)
 			e.submitAsync(ctx, asp, in, func(runCtx context.Context) error {
-				if !e.evaluateCondition(runCtx, asp, in, nil, nil, info) {
-					return nil
-				}
 				return e.onDropAction(runCtx, asp, in, info)
 			})
 			continue
