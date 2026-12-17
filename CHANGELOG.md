@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`golang.org/x/net` 0.63.0 → 0.65.0** (`CVE-2026-97044`, `CVE-2026-97047`, HIGH): unbounded CPU when converting Unicode hostnames to ASCII (IDNA) and in the HTTP reverse proxy. Both were published after 3.13.0 and are present in its binary. The bump also takes `x/sys`, `x/text`, `x/mod` and `x/tools` patch releases; the `go` directive does not move.
+
 ## [3.13.0] - 2026-12-09
 
 ### Added
