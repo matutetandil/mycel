@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`golang.org/x/net` 0.63.0 → 0.65.0** (`CVE-2026-97044`, `CVE-2026-97047`, HIGH): unbounded CPU when converting Unicode hostnames to ASCII (IDNA) and in the HTTP reverse proxy. Both were published after 3.13.0 and are present in its binary. The bump also takes `x/sys`, `x/text`, `x/mod` and `x/tools` patch releases; the `go` directive does not move.
+
 ### Added
 
 - **`async = true` on `after`, `on_error` and `on_drop` aspects: side effects that don't hold the response** (#158). An aspect's failures never changed the answer, but its latency did: a slow or unreachable connector behind an audit insert or a notification made every matched request wait for it, up to the connector's timeout. With `async = true` the response is returned at once and the aspect runs in the background with the same inputs (`input`, `result`, `error`, `drop`, `_flow`, `_timestamp`…), copied when the flow finishes. Each run gets its own deadline, `timeout` (default `5s`), instead of the request's context, which is cancelled once the response is written. Each async aspect has its own bounded pool (16 runs at a time, 1024 waiting); a full queue drops the run instead of making the request wait, logged as `async aspect dropped`. On shutdown, and for the configuration a hot reload replaces, pending runs are drained up to the shutdown timeout before connectors are closed. New metrics: `mycel_aspect_async_runs_total{aspect,status}`, `mycel_aspect_async_duration_seconds{aspect}` and `mycel_aspect_async_dropped_total{aspect}`. `mycel validate` refuses `async` on `before`/`around`, an async aspect with a `response` block, and `timeout` without `async`. `invalidate` on an async aspect is allowed and eventually consistent. The default stays `async = false`: existing aspects behave exactly as before.
