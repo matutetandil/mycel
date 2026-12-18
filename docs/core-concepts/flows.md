@@ -60,6 +60,7 @@ scheduled and retried; `after` runs once the write succeeds.
 | `batch` | Process large datasets in chunks | [batch processing](../guides/batch-processing.md) |
 | `async` | Answer `202 Accepted` immediately and run the flow in the background | [configuration reference](../reference/configuration.md#async-block) |
 | `state_transition` | Drive a state machine as part of the flow | [below](#state-transition-block) · [sagas & state machines](../guides/sagas.md) |
+| `args` | Declare the arguments of the GraphQL field the flow serves (HCL-first) | [below](#returns-graphql-type) · [GraphQL](../connectors/graphql.md#declaring-a-fields-arguments-args) |
 
 Any of these blocks can also be declared once at the top level and reused across
 flows with `use = "<kind>.<name>"` — see [Reusable Blocks](reusable-blocks.md).
@@ -1238,6 +1239,30 @@ flow "get_users" {
   }
 }
 ```
+
+The field's arguments are inferred from what the flow reads, or declared with an
+`args` block:
+
+```hcl
+flow "search_users" {
+  from {
+    connector = "gql"
+    operation = "Query.searchUsers"
+  }
+  args {
+    name  = "string!"
+    limit = { type = "int", default = 10 }
+  }
+  returns = "User[]"
+  to {
+    connector = "db"
+    query     = "SELECT * FROM users WHERE name LIKE :name LIMIT :limit"
+  }
+}
+```
+
+See [How arguments are inferred](../connectors/graphql.md#how-arguments-are-inferred-hcl-first)
+and [Declaring a field's arguments](../connectors/graphql.md#declaring-a-fields-arguments-args).
 
 ## Complete Example
 

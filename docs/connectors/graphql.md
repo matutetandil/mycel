@@ -153,18 +153,70 @@ Without a schema file, the server builds each field from the flow that serves it
 3. **A mutation with nothing read by its steps** and a `returns` that is a type (not a scalar) takes one argument, `input: <Returns>Input`, generated from the **returned** type with every field optional. `returns = "User"` on `Mutation.createUser` publishes `createUser(input: UserInput): User`. Placeholders in the destination's query do not add arguments in this case.
 4. **Otherwise** — a `returns` but nothing read — the field takes `input: JSON`.
 
-`returns` is written with GraphQL names: `String`, `Int`, `Float`, `Boolean`, `ID`, `JSON`, `Date`, `DateTime`, `Time`, or a type you declared. `User[]` means `[User!]!`, and `[User]`, `User!` and `[User!]` are written as in SDL. A type's `number` field is an `Int` when its `min` or `max` is a whole number, and a `Float` otherwise.
+`returns` names a scalar — `String`, `Int`, `Float`, `Boolean`, `ID`, `JSON`, `Date`, `DateTime`, `Time`, or as HCL writes them, `string`, `int`, `number`, `boolean`, `id`… — or a type you declared. `User[]` means `[User!]!`, and `[User]`, `User!` and `[User!]` are written as in SDL. A type's `number` field is an `Int` when its `min` or `max` is a whole number, and a `Float` otherwise.
 
-### What HCL-first cannot express
+### What inference cannot express
 
 What follows from those rules:
 
 - A mutation's input object is always shaped like what it **returns**. A mutation that takes one shape and answers another — `createOrder(input: CartInput!): Order`, `ingest(events: [EventInput!]!): Boolean` — cannot be inferred.
 - An argument cannot have a name of your choosing (`events`, `filter`), be a list, or be an input object other than `<Returns>Input`.
 - Inferred arguments are optional, and `String` unless the returned type has a field of that name; none can be required or carry a default.
-- The fields of a generated `<Type>Input` are all optional, whatever the type requires.
 
-For those shapes, write the field in a schema file (`schema { path = "..." }`): the flow then connects to it by `operation` alone, and the field keeps the arguments it declares.
+All of these are declared with an `args` block instead.
+
+## Declaring a field's arguments (`args`)
+
+An `args` block on the flow is the field's whole argument list: nothing is inferred for that field. Each attribute is one argument, its value a type, or an object with the type, a default and a description:
+
+```hcl
+type "Event" {
+  event_id = string
+  sku      = string({ required = false })
+}
+
+flow "ingest_events" {
+  from {
+    connector = "api"
+    operation = "Mutation.ingest"
+  }
+
+  args {
+    events = "Event[]"
+    source = "string"
+    limit  = { type = "int", default = 25, description = "Page size" }
+  }
+
+  returns = "boolean"
+  # ...
+}
+```
+
+publishes
+
+```graphql
+type Mutation {
+  ingest(events: [EventInput!]!, limit: Int = 25, source: String): Boolean
+}
+```
+
+Types are written the way `returns` is:
+
+| Written | Published |
+|---|---|
+| `string`, `int`, `number` / `float`, `boolean`, `id`, `json`, `date`, `datetime`, `time` (or `String`, `Int`, `Float`, …) | that scalar, optional |
+| `string!` | required |
+| `Event` — a declared type | `EventInput`, generated from it |
+| `Event[]` | `[EventInput!]!` |
+| `[Event!]`, `[string]`, `[Event]!` | as written |
+
+- The flow reads the arguments as `input.<name>`. An argument named `input` is the exception: its fields are read directly, `input.<field>` — the same as the `input` a mutation infers.
+- A default fills the argument when the caller leaves it out, and is published with it.
+- A nested declared type becomes its input too (`address = Address` in a type gives `address: AddressInput`), so GraphQL itself refuses a field the type does not declare or a value of the wrong type.
+- A field declared in a schema file takes its arguments from there; `args` on it is refused (one source of truth per field). Without `returns`, a field with `args` is `[JSON]` for a query and `JSON` otherwise. `args {}` is a field that takes no arguments.
+- `mycel validate` refuses `args` on a flow whose source is not a GraphQL server, a type that is neither a scalar nor declared, and a default that does not fit its type.
+
+The fields of a generated `<Type>Input` are optional, whatever the type requires: check them with `validate { input = ... }` or a `require` block.
 
 ## How a flow's answer fits the field
 

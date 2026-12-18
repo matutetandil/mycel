@@ -126,7 +126,7 @@ type "MutationResult" {
 }
 ```
 
-`createUser` below takes `input: UserInput`, which Mycel generates from `User` (the type it returns) with every field optional. Do not declare a `type "UserInput"` yourself: it would be published as a second, output type with the same name.
+`createUser` below takes `input: UserInput`, which Mycel generates from `User` (the type it returns) with every field optional. A mutation that takes a shape of its own declares it with an `args` block — see [Declaring a field's arguments](https://matutetandil.github.io/mycel/connectors/graphql/#declaring-a-fields-arguments-args).
 
 ### Flow with Return Type
 

@@ -288,8 +288,8 @@ func TestEveryRuntimeCheckReachesTheEditor(t *testing.T) {
 	}
 	// Written down so that a new runtime check makes someone decide whether
 	// the editor already has it, rather than the answer being silently "yes".
-	if surfaced != 11 {
-		t.Errorf("%d runtime check kinds reach the editor through the project layer, and this test knows about 11 — "+
+	if surfaced != 12 {
+		t.Errorf("%d runtime check kinds reach the editor through the project layer, and this test knows about 12 — "+
 			"a new check was added: leave it to the project layer and update this number, or add it to coveredPositionally if the editor already reports it", surfaced)
 	}
 }
@@ -431,5 +431,47 @@ flow "list" {
 	}
 	if d := withMessage(diags, `flow "page"`); d != nil {
 		t.Errorf("an internal flow a step calls was flagged: %s", d.Message)
+	}
+}
+
+// An args block whose type nothing declares is refused at start (#171); the
+// editor marks it where it is written.
+func TestAnArgsTypeNothingDeclaresIsFlaggedInTheEditor(t *testing.T) {
+	e, dir := project(t, map[string]string{
+		"connectors.mycel": projectConnectors + `
+connector "gql" {
+  type   = "graphql"
+  driver = "server"
+  port   = 4000
+}
+`,
+		"flows.mycel": `
+type "Event" {
+  sku = string
+}
+
+flow "ingest" {
+  from {
+    connector = "gql"
+    operation = "Mutation.ingest"
+  }
+  args {
+    events = "Event[]"
+    since  = "Moment"
+  }
+  returns = "boolean"
+  to {
+    connector = "db"
+    target    = "events"
+  }
+}
+`})
+	diags := e.Diagnose(filepath.Join(dir, "flows.mycel"))
+	d := withMessage(diags, `"Moment"`)
+	if d == nil {
+		t.Fatalf("an argument typed with nothing declared drew nothing in the editor: %v", messages(diags))
+	}
+	if strings.Contains(d.Message, "events") {
+		t.Errorf("the declared type was flagged too: %s", d.Message)
 	}
 }

@@ -58,7 +58,19 @@ func FlowSchema() Block {
 			AsyncSchema(),
 			BatchSchema(),
 			StateTransitionSchema(),
+			FlowArgsSchema(),
 		},
+	}
+}
+
+// FlowArgsSchema is the arguments of the GraphQL field a flow serves. Each
+// attribute is named by the author: its value is a type ("Event[]") or
+// { type, default, description }.
+func FlowArgsSchema() Block {
+	return Block{
+		Type: "args",
+		Doc:  "GraphQL field arguments (HCL-first mode): name = \"type\" or { type, default, description }",
+		Open: true,
 	}
 }
 
