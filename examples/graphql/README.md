@@ -107,6 +107,8 @@ flow "get_users" {
 
 Define your types in HCL files, and Mycel automatically generates the GraphQL schema. Use the `returns` attribute to specify the return type.
 
+A field's arguments are inferred from what its flow reads, and a mutation that reads nothing takes `input: <Returns>Input`, generated from the type it returns — see [How arguments are inferred](https://matutetandil.github.io/mycel/connectors/graphql/#how-arguments-are-inferred-hcl-first) for the rules and the shapes that need a schema file.
+
 ### Type Definition (types/user.mycel)
 
 ```hcl
@@ -118,16 +120,13 @@ type "User" {
   createdAt  = string
 }
 
-type "UserInput" {
-  email = string({ format = "email" })
-  name  = string({ min_length = 1 })
-}
-
 type "MutationResult" {
   id       = id
   affected = number
 }
 ```
+
+`createUser` below takes `input: UserInput`, which Mycel generates from `User` (the type it returns) with every field optional. Do not declare a `type "UserInput"` yourself: it would be published as a second, output type with the same name.
 
 ### Flow with Return Type
 
@@ -187,10 +186,12 @@ flow "create_user" {
 |----------|--------------|
 | `id` | `ID` |
 | `string` | `String` |
-| `number` | `Int` or `Float` |
+| `number` | `Int` when `min`/`max` is a whole number, `Float` otherwise |
 | `boolean` | `Boolean` |
-| `array` | `[Type]` |
-| `object` | Custom type |
+| `array` | `[JSON]` |
+| `object` | `JSON` |
+| a declared type (`address = Address`) | that type |
+| `string({ format = "email" })` (also `url`, `uuid`, `date`, `datetime`) | `Email`, `URL`, `UUID`, `Date`, `DateTime` |
 
 ## Features
 

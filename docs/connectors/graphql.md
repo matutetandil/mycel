@@ -127,6 +127,45 @@ A `step`, `to` or `enrich` calling the client can add request headers of its own
 
 **Client (target):** GraphQL query/mutation strings or `Subscription.fieldName` for real-time.
 
+## How arguments are inferred (HCL-first)
+
+Without a schema file, the server builds each field from the flow that serves it: `returns` gives the field's type, and the field's **arguments** are inferred from what the flow reads. The rules, in order:
+
+1. **No `returns`:** the field is published as `name(input: JSON)`, returning `[JSON]` for a query and `JSON` for a mutation. Nothing is inferred.
+2. **Fields the flow reads become arguments.** Every `input.<name>` read in a step's `params` or a destination's `query_filter`, and every `:name` placeholder in a destination's `query`, becomes an optional argument `<name>`. Its type is the type of the field of the same name in the type the flow returns, and `String` when there is none:
+
+    ```hcl
+    flow "search" {
+      from {
+        connector = "api"
+        operation = "Query.search"
+      }
+      returns = "User[]"
+      step "rows" {
+        connector = "db"
+        query     = "SELECT * FROM users WHERE name LIKE :term LIMIT :page"
+        params    = { term = "lower(input.term)", page = "input.page ?? 1" }
+      }
+    }
+    ```
+
+    publishes `search(page: String, term: String): [User!]!`. A `user` flow returning `User` and reading `:id` publishes `user(id: Float)`, because `User.id` is a `number`.
+3. **A mutation with nothing read by its steps** and a `returns` that is a type (not a scalar) takes one argument, `input: <Returns>Input`, generated from the **returned** type with every field optional. `returns = "User"` on `Mutation.createUser` publishes `createUser(input: UserInput): User`. Placeholders in the destination's query do not add arguments in this case.
+4. **Otherwise** — a `returns` but nothing read — the field takes `input: JSON`.
+
+`returns` is written with GraphQL names: `String`, `Int`, `Float`, `Boolean`, `ID`, `JSON`, `Date`, `DateTime`, `Time`, or a type you declared. `User[]` means `[User!]!`, and `[User]`, `User!` and `[User!]` are written as in SDL. A type's `number` field is an `Int` when its `min` or `max` is a whole number, and a `Float` otherwise.
+
+### What HCL-first cannot express
+
+What follows from those rules:
+
+- A mutation's input object is always shaped like what it **returns**. A mutation that takes one shape and answers another — `createOrder(input: CartInput!): Order`, `ingest(events: [EventInput!]!): Boolean` — cannot be inferred.
+- An argument cannot have a name of your choosing (`events`, `filter`), be a list, or be an input object other than `<Returns>Input`.
+- Inferred arguments are optional, and `String` unless the returned type has a field of that name; none can be required or carry a default.
+- The fields of a generated `<Type>Input` are all optional, whatever the type requires.
+
+For those shapes, write the field in a schema file (`schema { path = "..." }`): the flow then connects to it by `operation` alone, and the field keeps the arguments it declares.
+
 ## How a flow's answer fits the field
 
 A flow answers with whatever its last stage produced: a `transform` produces an object, a step with one row is flattened to that row, a step with no rows is `null`. The server fits that answer to the type the field declares, so the same flow shapes serve any field:
