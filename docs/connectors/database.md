@@ -133,7 +133,17 @@ to {
 | `update` | Merges the payload into the stored document; fields it does not mention survive | Messages carry part of the record |
 | `replace` | The new document wins whole; fields it does not mention are gone | Messages carry the whole record — "the last payload per SKU" |
 | `skip` | Keeps what is stored, writes only if the record is new | First value wins |
-| `error` | Fails the write. Backed by a unique index, so it is the store refusing rather than a race between two consumers | A duplicate is a problem to report |
+| `error` | Fails the write: the store refuses it, rather than two consumers racing | A duplicate is a problem to report |
+
+**`conflict_key` is backed by a unique index, under every policy.** On the first write to a collection with a given key, Mycel creates a unique index on those fields (`mycel_conflict_key`). That is what makes the policies hold under concurrency: two writes of the same record at once — two consumers, two replicas, a `for_each` with `concurrency` — would otherwise both find nothing and both insert. With the index, the losing upsert is retried by the server (MongoDB 4.2+, and once more by Mycel) and resolves against the record the other one wrote.
+
+What that means for an existing collection:
+
+- **It already holds documents sharing a key:** the index cannot be built, and the write fails saying so. Remove the duplicates first.
+- **You already created a unique index on exactly those fields**, under any name: it is used as is.
+- **An index named `mycel_conflict_key` exists on other fields** (left by an earlier `conflict_key`): the write fails naming it. Drop or rename it.
+
+Before 3.15.0 only `error` created the index, so a collection written with `skip`, `update` or `replace` may already hold such duplicates.
 
 The result says which of those happened, in `outcome`: `inserted`, `updated`, `replaced`, `skipped` or `unchanged`. The affected count cannot tell them apart — an upsert that inserted and one that overwrote a stored record both report one.
 
