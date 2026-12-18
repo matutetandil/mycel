@@ -109,6 +109,11 @@ type Config struct {
 	// Supports formats: "User", "User[]", "[User!]!", "User!"
 	Returns string
 
+	// Args declares the arguments of the GraphQL field this flow serves, in
+	// HCL-first mode. When present it is the field's whole argument list:
+	// nothing is inferred from steps or queries. Sorted by name.
+	Args []*ArgConfig
+
 	// Lock defines mutex locking for this flow.
 	Lock *LockConfig
 
@@ -1442,4 +1447,24 @@ func getMapParam(params map[string]interface{}, key string, fallback map[string]
 		}
 	}
 	return fallback
+}
+
+// ArgConfig is one argument a flow declares in its args block.
+type ArgConfig struct {
+	// Name is the argument's name.
+	Name string
+
+	// Type is written the way returns is: a scalar (string, number, int,
+	// float, boolean, id, json, or their GraphQL names) or a declared type,
+	// with "[]" for a list and "!" for required — "Event[]", "[Event!]",
+	// "string!".
+	Type string
+
+	// Default is the value used when the caller leaves the argument out.
+	// HasDefault tells a declared default of null-like zero apart from none.
+	Default    interface{}
+	HasDefault bool
+
+	// Description is published with the argument.
+	Description string
 }

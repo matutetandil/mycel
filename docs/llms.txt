@@ -23,7 +23,7 @@ Key facts an assistant should have before answering questions about Mycel:
 
 ## Core concepts
 
-- [Flows](https://matutetandil.github.io/mycel/core-concepts/flows/): The pipeline. Opens with an anatomy table of all 21 blocks and 4 attributes a flow can hold, in the order they run.
+- [Flows](https://matutetandil.github.io/mycel/core-concepts/flows/): The pipeline. Opens with an anatomy table of all 22 blocks and 4 attributes a flow can hold, in the order they run.
 - [Input and Output](https://matutetandil.github.io/mycel/core-concepts/input-and-output/): The two implicit variables, what `output` means in each block that can read it, evaluation order, and why expressions are quoted.
 - [Constants](https://matutetandil.github.io/mycel/core-concepts/constants/): Values declared once and read as `constants.<name>` from HCL attributes and CEL expressions alike.
 - [Connectors](https://matutetandil.github.io/mycel/core-concepts/connectors/): Bidirectional adapters; a connector can be a source, a destination, or both.

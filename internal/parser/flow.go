@@ -48,6 +48,7 @@ func flowBodySchema() *hcl.BodySchema {
 			{Type: "accept"},           // Accept gate (business-level filter)
 			{Type: "batch"},            // Batch processing
 			{Type: "state_transition"}, // State machine transition
+			{Type: "args"},             // GraphQL field arguments (HCL-first mode)
 		},
 	}
 }
@@ -129,6 +130,16 @@ func parseFlowBlock(block *hcl.Block, ctx *hcl.EvalContext) (*flow.Config, error
 				return nil, fmt.Errorf("accept block error: %w", err)
 			}
 			config.Accept = accept
+
+		case "args":
+			if config.Args != nil {
+				return nil, fmt.Errorf("a flow takes one args block")
+			}
+			args, err := parseArgsBlock(nestedBlock, ctx)
+			if err != nil {
+				return nil, fmt.Errorf("args block error: %w", err)
+			}
+			config.Args = args
 
 		case "step":
 			step, err := parseStepBlock(nestedBlock, ctx)

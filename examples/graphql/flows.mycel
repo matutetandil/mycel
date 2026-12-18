@@ -36,6 +36,34 @@ flow "get_user" {
   returns = "User"
 }
 
+# GraphQL Query: Search users by name, arguments declared on the flow
+# GraphQL: { searchUsers(name: "%li%") { id name } }
+#
+# Without args the field's arguments are inferred from what the flow reads, and
+# every one of them is an optional String. args declares them instead: their
+# names, their types, which are required, and their defaults. It is the whole
+# argument list, and `_service { sdl }` publishes it as written:
+#   searchUsers(limit: Int = 10, name: String!): [User!]!
+
+flow "search_users" {
+  from {
+    connector = "graphql_api"
+    operation = "Query.searchUsers"
+  }
+
+  args {
+    name  = "string!"
+    limit = { type = "int", default = 10, description = "Most users to return" }
+  }
+
+  to {
+    connector = "database"
+    query     = "SELECT * FROM users WHERE name LIKE :name ORDER BY id LIMIT :limit"
+  }
+
+  returns = "User[]"
+}
+
 # GraphQL Mutation: Create a new user
 # GraphQL: mutation { createUser(input: { email: "...", name: "..." }) { id email name } }
 

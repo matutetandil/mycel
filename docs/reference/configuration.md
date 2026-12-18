@@ -1308,6 +1308,20 @@ in turn and uses the first that accepts the read and the write — which in a
 service with a message queue in it can publish the new state to a topic while
 the row it was meant for goes untouched.
 
+### args block
+
+```hcl
+args {
+  events = "Event[]"                     # [EventInput!]!
+  source = "string"                      # String
+  limit  = { type = "int", default = 25, description = "Page size" }
+}
+```
+
+The arguments of the GraphQL field the flow serves (HCL-first). Present, it is
+the field's whole argument list. Types are written as `returns` is; see
+[GraphQL](../connectors/graphql.md#declaring-a-fields-arguments-args).
+
 ---
 
 ## type
