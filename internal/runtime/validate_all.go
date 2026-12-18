@@ -75,6 +75,10 @@ func Checks(config *parser.Configuration, reg *schema.Registry) []Check {
 		// is refused by the remote server on every connect, retried for ever;
 		// one written where no subscription client reads it does nothing.
 		{"subscription selection", ValidateSubscriptionSelections(config)},
+		// A GraphQL field's declared arguments: on a source that is not a
+		// GraphQL server, with a type nothing declares, a default that does
+		// not fit, or on a field a schema file already declares.
+		{"flow args", ValidateFlowArgs(config)},
 		// A hook naming a flow that does not exist would otherwise surface as
 		// a line in a log during whatever the hook was meant to catch.
 		{"auth hook", ValidateAuthHooks(config)},

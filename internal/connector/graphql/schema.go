@@ -1,8 +1,11 @@
 package graphql
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -394,6 +397,17 @@ func (b *SchemaBuilder) RegisterHandlerWithArgs(operation string, handler Handle
 	// Resolve the return type
 	gqlType := b.resolveReturnType(returnType)
 
+	// A field the schema file declares keeps the arguments it declares: the
+	// arguments inferred from the flow (or declared in its args block, which
+	// validate refuses there) used to replace them, so the running field took
+	// different arguments from the ones `_service { sdl }` published. The
+	// flow's returns still decides the type, as it does for a subscription.
+	if declared := b.declaredField(typeName, fieldName); declared != nil {
+		declared.Type = gqlType
+		declared.Resolve = resolver
+		return nil
+	}
+
 	// Build arguments
 	gqlArgs := b.buildArgs(args)
 
@@ -416,9 +430,26 @@ func (b *SchemaBuilder) RegisterHandlerWithArgs(operation string, handler Handle
 	return nil
 }
 
+// declaredField returns the Query or Mutation field the schema file declared,
+// or nil. A field registered by an earlier flow never reaches here: that case
+// is a fan-out and returns before.
+func (b *SchemaBuilder) declaredField(typeName, fieldName string) *graphql.Field {
+	switch strings.ToLower(typeName) {
+	case "query":
+		return b.queryFields[fieldName]
+	case "mutation":
+		return b.mutationFields[fieldName]
+	}
+	return nil
+}
+
 // buildArgs builds GraphQL arguments from ArgDef slice.
-// If args is nil or empty, returns generic JSON input argument.
+// If args is nil — nothing declared and nothing inferred — the field takes a
+// generic JSON input; an empty, non-nil list is a field with no arguments.
 func (b *SchemaBuilder) buildArgs(args []*ArgDef) graphql.FieldConfigArgument {
+	if args != nil && len(args) == 0 {
+		return graphql.FieldConfigArgument{}
+	}
 	// Default to generic JSON input if no args defined
 	if len(args) == 0 {
 		return graphql.FieldConfigArgument{
@@ -432,19 +463,80 @@ func (b *SchemaBuilder) buildArgs(args []*ArgDef) graphql.FieldConfigArgument {
 	// Build typed arguments
 	gqlArgs := graphql.FieldConfigArgument{}
 	for _, arg := range args {
-		argType := b.mapArgType(arg.Type)
-		if arg.Required {
+		argType := b.resolveInputType(arg.Type)
+		if _, nonNull := argType.(*graphql.NonNull); arg.Required && !nonNull {
 			argType = graphql.NewNonNull(argType)
 		}
 
 		gqlArgs[arg.Name] = &graphql.ArgumentConfig{
 			Type:         argType,
 			Description:  arg.Description,
-			DefaultValue: arg.Default,
+			DefaultValue: coerceDefault(argType, arg.Default),
 		}
 	}
 
 	return gqlArgs
+}
+
+// resolveInputType reads an argument's type the way resolveReturnType reads a
+// field's: "Event[]" (a required list of required elements, as for returns),
+// "[Event!]", "[Event]!", "Event!", or a bare name.
+func (b *SchemaBuilder) resolveInputType(spec string) graphql.Input {
+	spec = normalizeListShorthand(strings.TrimSpace(spec))
+
+	if strings.HasSuffix(spec, "[]") {
+		inner := b.mapArgType(strings.TrimSuffix(spec, "[]"))
+		return graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(inner)))
+	}
+	if strings.HasPrefix(spec, "[") {
+		rest := strings.TrimPrefix(spec, "[")
+		listNonNull := strings.HasSuffix(rest, "]!")
+		rest = strings.TrimSuffix(strings.TrimSuffix(rest, "!"), "]")
+		var list graphql.Input = graphql.NewList(b.resolveInputType(rest))
+		if listNonNull {
+			list = graphql.NewNonNull(list)
+		}
+		return list
+	}
+	if strings.HasSuffix(spec, "!") {
+		return graphql.NewNonNull(b.mapArgType(strings.TrimSuffix(spec, "!")))
+	}
+	return b.mapArgType(spec)
+}
+
+// normalizeListShorthand reads "Type[]!" as "Type[]": the shorthand already
+// means a required list, so the extra mark changes nothing.
+func normalizeListShorthand(spec string) string {
+	return strings.Replace(spec, "[]!", "[]", 1)
+}
+
+// coerceDefault turns a default written in HCL into the Go value the
+// argument's type expects: HCL has one number type, GraphQL tells Int from
+// Float.
+func coerceDefault(t graphql.Input, v interface{}) interface{} {
+	if v == nil {
+		return nil
+	}
+	if nn, ok := t.(*graphql.NonNull); ok {
+		t = nn.OfType
+	}
+	switch t {
+	case graphql.Int:
+		switch n := v.(type) {
+		case float64:
+			return int(n)
+		case int64:
+			return int(n)
+		}
+	case graphql.Float:
+		switch n := v.(type) {
+		case int:
+			return float64(n)
+		case int64:
+			return float64(n)
+		}
+	}
+	return v
 }
 
 // mapArgType maps a type string to a GraphQL input type.
@@ -460,6 +552,14 @@ func (b *SchemaBuilder) mapArgType(typeName string) graphql.Input {
 		return graphql.Boolean
 	case "id":
 		return graphql.ID
+	case "json":
+		return JSONScalar
+	case "datetime":
+		return DateTimeScalar
+	case "date":
+		return DateScalar
+	case "time":
+		return TimeScalar
 	default:
 		// Check if it's a known input type
 		if b.hclConverter != nil {
@@ -478,7 +578,7 @@ func (b *SchemaBuilder) mapArgType(typeName string) graphql.Input {
 // resolveReturnType parses a return type string and returns the graphql.Output.
 // Supports formats like: "User", "User[]", "[User]", "[User!]!", "User!"
 func (b *SchemaBuilder) resolveReturnType(returnType string) graphql.Output {
-	returnType = strings.TrimSpace(returnType)
+	returnType = normalizeListShorthand(strings.TrimSpace(returnType))
 
 	// Check for list syntax
 	isList := false
@@ -520,9 +620,11 @@ func (b *SchemaBuilder) resolveReturnType(returnType string) graphql.Output {
 		returnType = strings.TrimSuffix(returnType, "!")
 	}
 
-	// Resolve base type
+	// Resolve base type. The scalars are also accepted as HCL spells them —
+	// `returns = "boolean"` used to be published as JSON, since only the
+	// GraphQL names were recognised and anything else fell through.
 	var baseType graphql.Output
-	switch returnType {
+	switch canonicalScalar(returnType) {
 	case "ID":
 		baseType = graphql.ID
 	case "String":
@@ -575,6 +677,32 @@ func (b *SchemaBuilder) resolveReturnType(returnType string) graphql.Output {
 	}
 
 	return baseType
+}
+
+// canonicalScalar returns the GraphQL name of a scalar written the HCL way
+// (string, number, int, boolean...), and anything else unchanged.
+func canonicalScalar(name string) string {
+	switch strings.ToLower(name) {
+	case "string":
+		return "String"
+	case "int", "integer":
+		return "Int"
+	case "float", "number":
+		return "Float"
+	case "boolean", "bool":
+		return "Boolean"
+	case "id":
+		return "ID"
+	case "json":
+		return "JSON"
+	case "datetime":
+		return "DateTime"
+	case "date":
+		return "Date"
+	case "time":
+		return "Time"
+	}
+	return name
 }
 
 // Build creates the GraphQL schema from all registered sources.
@@ -662,7 +790,7 @@ func (b *SchemaBuilder) registerSubscriptionField(fieldName string, handler Hand
 	} else if field.Type == nil {
 		field.Type = JSONScalar
 	}
-	if len(args) > 0 {
+	if len(args) > 0 && !declared {
 		field.Args = b.buildArgs(args)
 	}
 
@@ -905,59 +1033,31 @@ func (b *SchemaBuilder) generateSDL() string {
 		return sb.String()
 	}
 
-	// Generate SDL from registered fields
+	// Generate SDL from registered fields. Fields and arguments in name order,
+	// arguments with their defaults: this is the contract a federation router
+	// composes, so it has to say what the running schema takes, and say it
+	// the same way on every start.
+	writeRoot := func(name string, fields graphql.Fields, skip ...string) {
+		if len(fields) == 0 {
+			return
+		}
+		sb.WriteString("type " + name + " {\n")
+		for _, fieldName := range sortedFieldNames(fields, skip...) {
+			field := fields[fieldName]
+			sb.WriteString("  " + fieldName + formatArgs(field.Args))
+			sb.WriteString(fmt.Sprintf(": %s\n", formatGraphQLType(field.Type)))
+		}
+		sb.WriteString("}\n\n")
+	}
 	sb.WriteString("type Query {\n")
-	for name, field := range b.queryFields {
-		if name == "_service" || name == "_entities" {
-			continue
-		}
-		sb.WriteString(fmt.Sprintf("  %s", name))
-		if len(field.Args) > 0 {
-			sb.WriteString("(")
-			first := true
-			for argName, arg := range field.Args {
-				if !first {
-					sb.WriteString(", ")
-				}
-				sb.WriteString(fmt.Sprintf("%s: %s", argName, formatGraphQLType(arg.Type)))
-				first = false
-			}
-			sb.WriteString(")")
-		}
+	for _, fieldName := range sortedFieldNames(b.queryFields, "_service", "_entities") {
+		field := b.queryFields[fieldName]
+		sb.WriteString("  " + fieldName + formatArgs(field.Args))
 		sb.WriteString(fmt.Sprintf(": %s\n", formatGraphQLType(field.Type)))
 	}
 	sb.WriteString("}\n\n")
-
-	if len(b.mutationFields) > 0 {
-		sb.WriteString("type Mutation {\n")
-		for name, field := range b.mutationFields {
-			sb.WriteString(fmt.Sprintf("  %s", name))
-			if len(field.Args) > 0 {
-				sb.WriteString("(")
-				first := true
-				for argName, arg := range field.Args {
-					if !first {
-						sb.WriteString(", ")
-					}
-					sb.WriteString(fmt.Sprintf("%s: %s", argName, formatGraphQLType(arg.Type)))
-					first = false
-				}
-				sb.WriteString(")")
-			}
-			sb.WriteString(fmt.Sprintf(": %s\n", formatGraphQLType(field.Type)))
-		}
-		sb.WriteString("}\n\n")
-	}
-
-	// Add Subscription type
-	if len(b.subscriptionFields) > 0 {
-		sb.WriteString("type Subscription {\n")
-		for name, field := range b.subscriptionFields {
-			sb.WriteString(fmt.Sprintf("  %s", name))
-			sb.WriteString(fmt.Sprintf(": %s\n", formatGraphQLType(field.Type)))
-		}
-		sb.WriteString("}\n\n")
-	}
+	writeRoot("Mutation", b.mutationFields)
+	writeRoot("Subscription", b.subscriptionFields)
 
 	// Add registered types with @key directives
 	if b.federation != nil {
@@ -969,9 +1069,18 @@ func (b *SchemaBuilder) generateSDL() string {
 		}
 	}
 
-	// Add HCL-generated object types
+	// Add HCL-generated object types — only the ones the schema serves. Every
+	// declared type has an object and a generated input, and printing all of
+	// them published types no field uses; a type declared for validation
+	// alone, named ProductInput next to a Product, came out as an object type
+	// with the same name as the input generated for Product, which a
+	// federation router refuses.
+	reachable := b.reachableTypes()
 	if b.hclConverter != nil {
 		for name, obj := range b.hclConverter.AllTypes() {
+			if !reachable[obj] {
+				continue
+			}
 			// Skip entity types already written above
 			if b.federation != nil {
 				isEntity := false
@@ -994,6 +1103,9 @@ func (b *SchemaBuilder) generateSDL() string {
 
 		// Add HCL-generated input types
 		for name, input := range b.hclConverter.AllInputs() {
+			if !reachable[input] {
+				continue
+			}
 			sb.WriteString(fmt.Sprintf("input %s {\n", name))
 			for fieldName, field := range input.Fields() {
 				sb.WriteString(fmt.Sprintf("  %s: %s\n", fieldName, formatGraphQLType(field.Type)))
@@ -1012,6 +1124,117 @@ func (b *SchemaBuilder) generateSDL() string {
 }
 
 // formatGraphQLType formats a graphql.Type to SDL string.
+// reachableTypes returns every named type the root fields reach — their
+// types, their arguments' types, and what those contain — by identity, not
+// by name: an object and an input can share a name, and only the one that is
+// served counts.
+func (b *SchemaBuilder) reachableTypes() map[graphql.Type]bool {
+	seen := map[graphql.Type]bool{}
+	var visit func(t graphql.Type)
+	visit = func(t graphql.Type) {
+		switch typ := t.(type) {
+		case *graphql.NonNull:
+			visit(typ.OfType)
+		case *graphql.List:
+			visit(typ.OfType)
+		case *graphql.Object:
+			if seen[typ] {
+				return
+			}
+			seen[typ] = true
+			for _, f := range typ.Fields() {
+				visit(f.Type)
+				for _, a := range f.Args {
+					visit(a.Type)
+				}
+			}
+		case *graphql.InputObject:
+			if seen[typ] {
+				return
+			}
+			seen[typ] = true
+			for _, f := range typ.Fields() {
+				visit(f.Type)
+			}
+		case nil:
+		default:
+			seen[typ] = true
+		}
+	}
+	for _, fields := range []graphql.Fields{b.queryFields, b.mutationFields, b.subscriptionFields} {
+		for _, f := range fields {
+			visit(f.Type)
+			for _, a := range f.Args {
+				visit(a.Type)
+			}
+		}
+	}
+	return seen
+}
+
+// sortedFieldNames returns a field map's names in order, without skip.
+func sortedFieldNames(fields graphql.Fields, skip ...string) []string {
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		if !slices.Contains(skip, name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// formatArgs prints a field's arguments, "(a: Int = 3, b: String)", or
+// nothing for a field without any.
+func formatArgs(args graphql.FieldConfigArgument) string {
+	if len(args) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(args))
+	for name := range args {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		arg := args[name]
+		part := fmt.Sprintf("%s: %s", name, formatGraphQLType(arg.Type))
+		if arg.DefaultValue != nil {
+			part += " = " + formatGraphQLValue(arg.DefaultValue)
+		}
+		parts = append(parts, part)
+	}
+	return "(" + strings.Join(parts, ", ") + ")"
+}
+
+// formatGraphQLValue prints a default as a GraphQL literal.
+func formatGraphQLValue(v interface{}) string {
+	switch val := v.(type) {
+	case string:
+		b, _ := json.Marshal(val)
+		return string(b)
+	case []interface{}:
+		parts := make([]string, len(val))
+		for i, e := range val {
+			parts[i] = formatGraphQLValue(e)
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	case map[string]interface{}:
+		keys := make([]string, 0, len(val))
+		for k := range val {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		parts := make([]string, len(keys))
+		for i, k := range keys {
+			parts[i] = k + ": " + formatGraphQLValue(val[k])
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	default:
+		return fmt.Sprint(val)
+	}
+}
+
 func formatGraphQLType(t graphql.Type) string {
 	switch typ := t.(type) {
 	case *graphql.NonNull:

@@ -85,6 +85,7 @@ func (c *HCLConverter) Convert() error {
 
 		// Also create an input type for mutations
 		c.inputs[typeName+"Input"] = c.createInputType(typeName, typeSchema)
+		c.createFieldEnums(typeSchema)
 	}
 
 	return nil
@@ -131,6 +132,7 @@ func (c *HCLConverter) ConvertTypeSchema(schema *validate.TypeSchema) (*graphql.
 
 	// Also create an input type for mutations
 	c.inputs[schema.Name+"Input"] = c.createInputType(schema.Name, schema)
+	c.createFieldEnums(schema)
 
 	return c.types[schema.Name], nil
 }
@@ -267,23 +269,39 @@ func (c *HCLConverter) createEnumFromConstraint(fieldName string, values []strin
 // GraphQL best practices: output types use non-null for server guarantees,
 // input types use nullable for flexible client input (create omits id,
 // update sends only changed fields, filters send only filter fields).
+//
+// The fields are resolved when the schema is built, not here: a field typed
+// with another declared type takes that type's input, and the types are
+// converted in map order, so resolving eagerly made `address: AddressInput`
+// or `address: JSON` depend on which of the two happened to come first.
 func (c *HCLConverter) createInputType(name string, schema *validate.TypeSchema) *graphql.InputObject {
-	fields := graphql.InputObjectConfigFieldMap{}
-
-	for _, field := range schema.Fields {
-		inputType := c.mapHCLTypeToInput(&field)
-
-		fields[field.Name] = &graphql.InputObjectFieldConfig{
-			Type:        inputType,
-			Description: fmt.Sprintf("Input field %s", field.Name),
-		}
-	}
-
 	return graphql.NewInputObject(graphql.InputObjectConfig{
 		Name:        name + "Input",
 		Description: fmt.Sprintf("Input type for %s", name),
-		Fields:      fields,
+		Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+			fields := graphql.InputObjectConfigFieldMap{}
+			for _, field := range schema.Fields {
+				fields[field.Name] = &graphql.InputObjectFieldConfig{
+					Type:        c.mapHCLTypeToInput(&field),
+					Description: fmt.Sprintf("Input field %s", field.Name),
+				}
+			}
+			return fields
+		}),
 	})
+}
+
+// createFieldEnums creates the enum of every field with a fixed set of values
+// now, rather than when a type's fields are first resolved, so the enums exist
+// as soon as the types are converted.
+func (c *HCLConverter) createFieldEnums(schema *validate.TypeSchema) {
+	for _, field := range schema.Fields {
+		for _, constraint := range field.Constraints {
+			if ec, ok := constraint.(*validate.EnumConstraint); ok {
+				c.createEnumFromConstraint(field.Name, ec.Values)
+			}
+		}
+	}
 }
 
 // mapHCLTypeToInput maps an HCL type to a GraphQL input type.

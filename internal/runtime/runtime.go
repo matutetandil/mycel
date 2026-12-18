@@ -1921,13 +1921,18 @@ func (r *Runtime) registerFlowHandlers(connectorName string, conn connector.Conn
 				}
 			}
 
-			// If flow has a return type and connector supports typed args, use RegisterRouteWithArgs
-			if hasArgsSupport && handler.Config.Returns != "" {
+			// If flow has a return type and connector supports typed args, use
+			// RegisterRouteWithArgs. A flow that declares its arguments uses
+			// them as the field's whole argument list, with or without returns.
+			if hasArgsSupport && (handler.Config.Returns != "" || handler.Config.Args != nil) {
 				args := inferArgsFromFlow(handler.Config, r.types)
+				if handler.Config.Args != nil {
+					args = declaredArgs(handler.Config.Args)
+				}
 				routerWithArgs.RegisterRouteWithArgs(
 					handler.Config.From.GetOperation(),
 					requestHandler,
-					handler.Config.Returns,
+					returnsOrJSON(handler.Config),
 					args,
 				)
 			} else if hasReturnTypeSupport && handler.Config.Returns != "" {
@@ -2186,12 +2191,47 @@ func inferArgsFromFlow(cfg *flow.Config, types map[string]*validate.TypeSchema) 
 	}
 	sort.Strings(names)
 
+	// Nothing to infer is nil, which the server publishes as `input: JSON`;
+	// an empty list is a field that takes no arguments, which only an empty
+	// args block declares.
+	if len(args) == 0 {
+		return nil
+	}
+
 	result := make([]*ArgDef, 0, len(args))
 	for _, name := range names {
 		result = append(result, args[name])
 	}
 
 	return result
+}
+
+// declaredArgs turns a flow's args block into the arguments its field
+// publishes.
+func declaredArgs(declared []*flow.ArgConfig) []*ArgDef {
+	args := make([]*ArgDef, 0, len(declared))
+	for _, a := range declared {
+		def := &ArgDef{Name: a.Name, Type: a.Type, Description: a.Description}
+		if a.HasDefault {
+			def.Default = a.Default
+		}
+		args = append(args, def)
+	}
+	return args
+}
+
+// returnsOrJSON is the type a field is published with: what the flow returns,
+// or — for a flow that declares its arguments and nothing else — what a field
+// with no declared type has always been, a list of JSON for a query and JSON
+// otherwise.
+func returnsOrJSON(cfg *flow.Config) string {
+	if cfg.Returns != "" {
+		return cfg.Returns
+	}
+	if strings.HasPrefix(cfg.From.GetOperation(), "Query.") {
+		return "[JSON]"
+	}
+	return "JSON"
 }
 
 // extractInputArgs collects the fields an expression reads off the input, so
