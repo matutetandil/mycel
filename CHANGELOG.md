@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A daily check opens an issue when rebuilding the published image would clear a vulnerability** (`.github/workflows/image-rebuild-watch.yml`). A scanner reports an Alpine finding as fixed as soon as any Alpine branch ships the fix, often days before the branch the image is built on does, and until then a rebuild produces the same packages: 3.15.0 was published with 15 busybox findings whose fix Alpine 3.24 did not have yet. The check asks the published image's own package repository which installed packages have an update reaching a finding's fixed version, and, when the standard library has findings, whether the golang image the Dockerfile builds from ships a newer Go patch release. If a rebuild would clear something it opens one issue labelled `image-rebuild` listing the findings (never a second while one is open); cutting the release stays manual.
 
+### Fixed
+
+- **The GraphQL docs now say how HCL-first infers a field's arguments, and what it cannot express** (#170). `docs/connectors/graphql.md` has the four rules — no `returns` gives `input: JSON`; fields the flow reads become optional arguments typed by the returned type; a mutation reading nothing takes `input: <Returns>Input`, built from what it returns; otherwise `input: JSON` — and the shapes that need a schema file. The HCL-first section of `examples/graphql/README.md` declared a `type "UserInput"` that the runtime publishes as a second type named `UserInput` next to the input it generates from `User`; it is gone, and the HCL-to-GraphQL table no longer claims `array` and `object` map to typed fields (they are `[JSON]` and `JSON`). A test boots the documented flows and checks each published signature.
+
 ## [3.15.0] - 2026-12-18
 
 ### Added
