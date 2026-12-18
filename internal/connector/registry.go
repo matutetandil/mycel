@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sync"
-
-	"github.com/matutetandil/mycel/v3/internal/metrics"
 )
 
 // Factory creates connectors based on configuration.
@@ -149,16 +147,28 @@ func (r *Registry) ConnectAll(ctx context.Context) error {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
+	// Optional connectors make their first attempt alongside everything else,
+	// and startup waits a bounded time for each (see startOptional), so
+	// several slow ones cost one wait rather than the sum of their drivers'
+	// timeouts.
+	var optional sync.WaitGroup
 	for name, conn := range r.connectors {
-		if err := conn.Connect(ctx); err != nil {
-			if r.IsOptional(name) {
-				r.connectOptional(name, conn, err)
-				continue
-			}
-			return fmt.Errorf("failed to connect %s: %w", name, err)
-		}
 		if r.IsOptional(name) {
-			metrics.Default().SetConnectorConnected(name, true)
+			optional.Add(1)
+			go func(name string, conn Connector) {
+				defer optional.Done()
+				r.startOptional(name, conn)
+			}(name, conn)
+		}
+	}
+	defer optional.Wait()
+
+	for name, conn := range r.connectors {
+		if r.IsOptional(name) {
+			continue
+		}
+		if err := conn.Connect(ctx); err != nil {
+			return fmt.Errorf("failed to connect %s: %w", name, err)
 		}
 	}
 	return nil

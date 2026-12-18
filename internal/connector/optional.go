@@ -44,6 +44,13 @@ var (
 	optionalRetryMin     = time.Second
 	optionalRetryMax     = 30 * time.Second
 	optionalRetryTimeout = 30 * time.Second
+
+	// optionalStartupWait is the longest startup waits for an optional
+	// connector's first attempt. The attempt itself may take as long as the
+	// driver takes — MongoDB waits 30s for a server by default — and used to
+	// be made inline, so a service whose optional store was down started that
+	// much later, every time.
+	optionalStartupWait = 3 * time.Second
 )
 
 // optionalState is the registry's bookkeeping for optional connectors.
@@ -106,27 +113,91 @@ func (r *Registry) OnAvailable(fn func(name string)) {
 	r.opt.onAvailable = fn
 }
 
-// connectOptional handles a failed connection of an optional connector:
-// marked down and retried in the background.
-func (r *Registry) connectOptional(name string, conn Connector, err error) {
-	slog.Warn("optional connector failed to connect; starting without it and retrying in the background",
-		"connector", name, "error", err)
-	metrics.Default().SetConnectorConnected(name, false)
-
+// startOptional makes an optional connector's first connection attempt and
+// returns once it has succeeded, failed, or taken optionalStartupWait —
+// whichever comes first. An attempt still running then is left to finish in
+// the background: the connector is unavailable until it does, available if it
+// connects, and retried with backoff if it fails. The attempt is never
+// abandoned for a second one, so a connector is never connecting twice at
+// once, and a driver that ignores its context still cannot hold up startup.
+func (r *Registry) startOptional(name string, conn Connector) {
 	r.opt.mu.Lock()
 	r.opt.init()
-	r.opt.down[name] = err
 	ctx := r.opt.retryCtx
 	r.opt.retries.Add(1)
 	r.opt.mu.Unlock()
 
-	go r.retryConnect(ctx, name, conn)
+	done := make(chan error, 1)
+	go func() {
+		attemptCtx, cancel := context.WithTimeout(ctx, optionalRetryTimeout)
+		defer cancel()
+		done <- conn.Connect(attemptCtx)
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			metrics.Default().SetConnectorConnected(name, true)
+			r.opt.retries.Done()
+			return
+		}
+		slog.Warn("optional connector failed to connect; starting without it and retrying in the background",
+			"connector", name, "error", err)
+		r.markDown(name, err)
+		go r.retryConnect(ctx, name, conn)
+
+	case <-time.After(optionalStartupWait):
+		slog.Warn("optional connector is still connecting; starting without it",
+			"connector", name, "waited", optionalStartupWait)
+		r.markDown(name, fmt.Errorf("still connecting after %s", optionalStartupWait))
+		go func() {
+			err := <-done
+			if ctx.Err() != nil {
+				r.opt.retries.Done()
+				return
+			}
+			if err == nil {
+				r.markAvailable(name, 1)
+				r.opt.retries.Done()
+				return
+			}
+			r.markDown(name, err)
+			slog.Warn("optional connector failed to connect; retrying in the background",
+				"connector", name, "error", err)
+			r.retryConnect(ctx, name, conn)
+		}()
+	}
 }
 
+func (r *Registry) markDown(name string, cause error) {
+	metrics.Default().SetConnectorConnected(name, false)
+	r.opt.mu.Lock()
+	r.opt.down[name] = cause
+	r.opt.mu.Unlock()
+}
+
+// markAvailable records that an optional connector connected after startup
+// gave up waiting for it, and starts it if it is a source.
+func (r *Registry) markAvailable(name string, attempts int) {
+	r.opt.mu.Lock()
+	delete(r.opt.down, name)
+	onAvailable := r.opt.onAvailable
+	r.opt.mu.Unlock()
+
+	slog.Info("optional connector connected", "connector", name, "attempts", attempts)
+	metrics.Default().SetConnectorConnected(name, true)
+	if onAvailable != nil {
+		onAvailable(name)
+	}
+}
+
+// retryConnect retries a connector that failed to connect, with backoff,
+// until it connects or the registry is closed. The caller has counted it in
+// r.opt.retries.
 func (r *Registry) retryConnect(ctx context.Context, name string, conn Connector) {
 	defer r.opt.retries.Done()
 	wait := optionalRetryMin
-	for attempt := 1; ; attempt++ {
+	for attempt := 2; ; attempt++ {
 		select {
 		case <-ctx.Done():
 			return
@@ -140,16 +211,7 @@ func (r *Registry) retryConnect(ctx context.Context, name string, conn Connector
 			return
 		}
 		if err == nil {
-			r.opt.mu.Lock()
-			delete(r.opt.down, name)
-			onAvailable := r.opt.onAvailable
-			r.opt.mu.Unlock()
-
-			slog.Info("optional connector connected", "connector", name, "attempts", attempt)
-			metrics.Default().SetConnectorConnected(name, true)
-			if onAvailable != nil {
-				onAvailable(name)
-			}
+			r.markAvailable(name, attempt)
 			return
 		}
 
