@@ -132,10 +132,13 @@ Required: these endpoints wake and cancel workflows.
 
 ```hcl
 connector "NAME" {
-  type = "TYPE"
+  type     = "TYPE"
+  optional = false   # true: a failed connection does not stop startup or readiness
   # ... type-specific options
 }
 ```
+
+`optional = true` is for a connector the service does not depend on, such as the destination of async aspects: a failed connection at startup is retried in the background instead of aborting, the connector is left out of `/health/ready` (and reported `degraded` in `/health`), and uses of it fail at once while it is down. See [Optional Connectors](../core-concepts/connectors.md#optional-connectors).
 
 ### REST Server
 

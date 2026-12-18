@@ -793,9 +793,9 @@ func (e *Executor) executeFlowAction(ctx context.Context, flowName string, data 
 // executeConnectorAction writes data to a connector.
 func (e *Executor) executeConnectorAction(ctx context.Context, action *ActionConfig, data map[string]interface{}) error {
 	// Get connector
-	conn, err := e.connectors.Get(action.Connector)
+	conn, err := e.connectors.Use(action.Connector)
 	if err != nil {
-		return fmt.Errorf("connector %s not found: %w", action.Connector, err)
+		return fmt.Errorf("aspect action on connector %s: %w", action.Connector, err)
 	}
 
 	// Write to connector

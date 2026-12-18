@@ -17,6 +17,21 @@ type Checker interface {
 	Health(ctx context.Context) error
 }
 
+// OptionalChecker is a Checker for something the service does not depend on —
+// a connector declared optional. Its failure makes the service degraded, not
+// unhealthy, and readiness does not look at it: taking pods out of rotation
+// because a side-effect destination is down would turn its outage into the
+// service's.
+type OptionalChecker interface {
+	Checker
+	Optional() bool
+}
+
+func isOptional(c Checker) bool {
+	o, ok := c.(OptionalChecker)
+	return ok && o.Optional()
+}
+
 // Status represents the health status of a component.
 type Status struct {
 	Name    string `json:"name"`
@@ -201,8 +216,9 @@ func (m *Manager) ReadyHandler() http.HandlerFunc {
 			return
 		}
 
-		// Check all components
-		resp := m.checkAll(r.Context())
+		// Check the components the service depends on: an optional one is
+		// not part of readiness.
+		resp := m.checkAll(r.Context(), false)
 
 		if resp.Status == "healthy" {
 			w.WriteHeader(http.StatusOK)
@@ -220,10 +236,11 @@ func (m *Manager) HealthHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
-		resp := m.checkAll(r.Context())
+		resp := m.checkAll(r.Context(), true)
 		resp.Uptime = time.Since(m.startTime).Round(time.Second).String()
 
-		if resp.Status == "healthy" {
+		// Degraded is serving: only an optional component is down.
+		if resp.Status == "healthy" || resp.Status == "degraded" {
 			w.WriteHeader(http.StatusOK)
 		} else {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -233,11 +250,16 @@ func (m *Manager) HealthHandler() http.HandlerFunc {
 	}
 }
 
-// checkAll checks all registered components and returns the aggregated status.
-func (m *Manager) checkAll(ctx context.Context) Response {
+// checkAll checks the registered components and returns the aggregated status.
+// withOptional includes components the service does not depend on.
+func (m *Manager) checkAll(ctx context.Context, withOptional bool) Response {
 	m.mu.RLock()
-	checkers := make([]Checker, len(m.checkers))
-	copy(checkers, m.checkers)
+	checkers := make([]Checker, 0, len(m.checkers))
+	for _, c := range m.checkers {
+		if withOptional || !isOptional(c) {
+			checkers = append(checkers, c)
+		}
+	}
 	timeout := m.timeout
 	m.mu.RUnlock()
 
@@ -328,6 +350,9 @@ func (m *Manager) checkOne(ctx context.Context, checker Checker, timeout time.Du
 		status.Status = "unhealthy"
 		status.Message = "health check timed out"
 		status.Latency = timeout.String()
+	}
+	if status.Status == "unhealthy" && isOptional(checker) {
+		status.Status = "degraded"
 	}
 
 	// mycel_connector_health was defined from the start and never set, so it

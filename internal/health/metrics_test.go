@@ -44,7 +44,7 @@ func TestCheckAll_RecordsConnectorHealth(t *testing.T) {
 	m.Register(&fakeChecker{name: "orders_db", connType: "database"})
 	m.Register(&fakeChecker{name: "payments_api", connType: "http", err: errors.New("connection refused")})
 
-	resp := m.checkAll(context.Background())
+	resp := m.checkAll(context.Background(), true)
 	if resp.Status != "unhealthy" {
 		t.Errorf("overall status = %q, want unhealthy", resp.Status)
 	}
@@ -68,7 +68,7 @@ func TestCheckAll_CheckerWithoutTypeIsStillRecorded(t *testing.T) {
 
 	m := NewManager("1")
 	m.Register(&typelessChecker{name: "plugin_thing"})
-	m.checkAll(context.Background())
+	m.checkAll(context.Background(), true)
 
 	if got := scrape(t); !strings.Contains(got, `mycel_connector_health{connector="plugin_thing",type="unknown"} 1`) {
 		t.Errorf("checker without Type() not recorded: %s", got)

@@ -160,7 +160,7 @@ func TestCheckersSurviveBeingUsedConcurrently(t *testing.T) {
 	}()
 
 	for i := 0; i < 50; i++ {
-		_ = m.checkAll(context.Background())
+		_ = m.checkAll(context.Background(), true)
 	}
 	<-done
 

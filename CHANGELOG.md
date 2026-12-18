@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`optional = true` on a connector: a side-effect destination no longer stops the service from starting or being ready** (#162). Since async aspects a service can write events or audit records to a store its answers do not depend on, but that connector still counted as much as the one serving the data: a failed connection aborted startup, and a destination that was down made `/health/ready` return 503, taking the pods out of rotation. An optional connector that cannot connect at startup is logged and retried in the background with backoff (1s → 30s); a source is started once it connects. It is left out of `/health/ready`, and `/health` reports it `degraded` (HTTP 200) with the reason. While it is down, every use of it — aspect action, step, destination, enrich — fails at once with "connector … is unavailable" instead of waiting on a driver timeout. New gauge `mycel_connector_connected{connector}`. `mycel validate` warns when a flow's `from`, `to` or `step` uses one. The default is `false`: nothing changes for existing configurations.
+
 ### Fixed
 
 - **An async aspect's `if` is decided before the run is queued** (#164). It was evaluated in the background run, so every request the aspect's `on` matched was deep-copied and queued even when the condition was false: an aspect meant for a small fraction of the traffic filled its queue with no-ops, the runs that mattered were the ones dropped, and `mycel_aspect_async_runs_total{status="success"}` counted the no-ops. The condition now runs on the request path with the same bindings as a synchronous aspect, and only a run that will act is copied, queued and counted.

@@ -626,6 +626,13 @@ func runValidate(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	if warnings := runtime.OptionalConnectorUses(config); len(warnings) > 0 {
+		fmt.Printf("\n⚠ Requests that depend on an optional connector (%d):\n\n", len(warnings))
+		for _, w := range warnings {
+			fmt.Printf("    - %s\n", w)
+		}
+	}
+
 	// Unset env() references are not a validation failure — `mycel validate`
 	// legitimately runs in CI, where production variables are absent. But the
 	// config alone cannot tell you that an attribute silently resolved to "",

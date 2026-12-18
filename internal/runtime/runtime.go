@@ -173,6 +173,10 @@ type Runtime struct {
 	debugSuspend      bool
 	suspendedStarters []suspendedConnector
 
+	// pending holds the sources of optional connectors that were down when
+	// they would have been started.
+	pending pendingStarts
+
 	// shutdownTimeout is the maximum time to wait for graceful shutdown.
 	shutdownTimeout time.Duration
 
@@ -1136,6 +1140,11 @@ func (r *Runtime) initConnectors(ctx context.Context) error {
 		banner.PrintConnector(cfg.Name, cfg.Type, details)
 	}
 
+	// An optional connector that connects after startup is started then, if
+	// it is a source. Set before connecting, so no connection is missed.
+	registry := r.connectors
+	registry.OnAvailable(func(name string) { r.optionalConnected(registry, name) })
+
 	// Connect all connectors
 	if err := r.connectors.ConnectAll(ctx); err != nil {
 		return err
@@ -1156,6 +1165,10 @@ func (r *Runtime) initConnectors(ctx context.Context) error {
 	checkers := make([]health.Checker, 0, len(r.connectors.List()))
 	for _, name := range r.connectors.List() {
 		if conn, err := r.connectors.Get(name); err == nil {
+			if r.connectors.IsOptional(name) {
+				checkers = append(checkers, optionalChecker{Connector: conn, registry: r.connectors})
+				continue
+			}
 			checkers = append(checkers, conn)
 		}
 	}
@@ -1588,6 +1601,12 @@ func (r *Runtime) startServers(ctx context.Context) error {
 						"connector", name)
 					continue
 				}
+			}
+
+			// An optional connector that has not connected starts when it
+			// does; see optionalConnected.
+			if r.deferUntilAvailable(name, starter) {
+				continue
 			}
 
 			// Start the server
@@ -2927,6 +2946,10 @@ func (r *Runtime) hotReloadSwitch(ctx context.Context) error {
 		// against an empty registry — symptom: "no handler for routing
 		// key" warnings + silent ack-and-drop after every hot reload.
 		r.registerFlowHandlers(name, conn)
+
+		if r.deferUntilAvailable(name, starter) {
+			continue
+		}
 
 		r.logger.Info("hot reload: starting connector", "connector", name)
 		if err := starter.Start(context.Background()); err != nil {

@@ -24,6 +24,7 @@ func connectorBodySchema() *hcl.BodySchema {
 		Attributes: []hcl.AttributeSchema{
 			{Name: "type"}, // Not required - profiled connectors don't have type at root
 			{Name: "driver"},
+			{Name: "optional"},
 			{Name: "host"},
 			{Name: "port"},
 			{Name: "database"},
@@ -341,6 +342,17 @@ func parseConnectorBlock(block *hcl.Block, ctx *hcl.EvalContext) (*connector.Con
 				return nil, fmt.Errorf("connector %q: %w", config.Name, err)
 			}
 			config.Driver = driver
+		}
+
+		// optional is the runtime's, not the driver's: it decides how a failed
+		// connection is treated, so it never reaches the connector's settings.
+		if name == "optional" {
+			optional, err := boolValue("optional", val)
+			if err != nil {
+				return nil, fmt.Errorf("connector %q: %w", config.Name, err)
+			}
+			config.Optional = optional
+			continue
 		}
 
 		config.Properties[name] = ctyValueToGo(val)
