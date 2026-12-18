@@ -177,7 +177,7 @@ aspect "listing_served" {
 
 How it runs:
 
-- **Same inputs.** The aspect sees `input`, `result`, `error`, `drop`, `_flow`, `_timestamp`… exactly as a synchronous one would, copied when the flow finishes. Its `if` is evaluated in the background too.
+- **Same inputs.** The aspect sees `input`, `result`, `error`, `drop`, `_flow`, `_timestamp`… exactly as a synchronous one would, copied when the flow finishes. Its `if` is evaluated on the request path, before anything is copied or queued: a request whose condition is false costs a CEL evaluation, takes no queue slot and is not counted as a run. A condition that fails to evaluate is logged and the aspect skipped, as for a synchronous aspect.
 - **Its own deadline.** The request's context is gone once the response is written, so the run keeps its values (trace, logger) but not its cancellation, and gets `timeout` (default `5s`) of its own, counted from when it starts, not from when it was queued.
 - **Bounded.** Each async aspect has its own pool: 16 runs at a time and up to 1024 waiting. When the queue is full, the run is **dropped** rather than making the request wait — logged as `async aspect dropped` and counted. One aspect's stuck destination cannot hold back another's.
 - **Draining.** On shutdown, pending runs get up to the shutdown timeout to finish before connectors are closed, so a deploy does not lose the last events; what is still running then is cancelled. A hot reload drains the replaced configuration's aspects the same way.

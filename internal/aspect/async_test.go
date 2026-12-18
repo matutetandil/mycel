@@ -380,3 +380,47 @@ func TestAsyncValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAsyncConditionIsDecidedBeforeTheRunIsQueued(t *testing.T) {
+	// An aspect that applies to a small fraction of the traffic used to queue
+	// every matched request and decide in the worker, so the no-ops filled the
+	// queue, the runs that mattered were the ones dropped, and the no-ops were
+	// counted as successful runs.
+	w := newGatedWriter("events_db")
+	asp := eventAspect("conditional_event", After)
+	asp.If = "input.id == 'yes'"
+	e := asyncExecutor(t, w, asp)
+	e.async.workersPerAspect = 1
+	e.async.queueSize = 1
+	runs := func() float64 {
+		return testutil.ToFloat64(metrics.Default().AspectAsyncRuns.WithLabelValues(asp.Name, "success"))
+	}
+	dropped := func() float64 {
+		return testutil.ToFloat64(metrics.Default().AspectAsyncDropped.WithLabelValues(asp.Name))
+	}
+	runs0, dropped0 := runs(), dropped()
+
+	request := func(id string) {
+		if _, err := e.Execute(context.Background(), "f", "GET /x", "x",
+			map[string]interface{}{"id": id}, okFlow()); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+	}
+	request("yes") // taken by the only worker...
+	<-w.started    // ...which is now blocked on the destination
+	request("yes") // waits in the queue: the queue is now full
+	for i := 0; i < 5; i++ {
+		request("no") // must not be queued at all
+	}
+
+	if got := dropped(); got != dropped0 {
+		t.Errorf("%v runs dropped; requests whose condition is false were queued", got-dropped0)
+	}
+
+	close(w.release)
+	waitFor(t, "the two matching runs", func() bool { return len(w.writes()) == 2 })
+	time.Sleep(50 * time.Millisecond)
+	if got := runs(); got != runs0+2 {
+		t.Errorf("%v runs counted, want 2: the no-ops were counted as runs", got-runs0)
+	}
+}
