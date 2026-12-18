@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An async aspect's `if` is decided before the run is queued** (#164). It was evaluated in the background run, so every request the aspect's `on` matched was deep-copied and queued even when the condition was false: an aspect meant for a small fraction of the traffic filled its queue with no-ops, the runs that mattered were the ones dropped, and `mycel_aspect_async_runs_total{status="success"}` counted the no-ops. The condition now runs on the request path with the same bindings as a synchronous aspect, and only a run that will act is copied, queued and counted.
+
 ## [3.14.0] - 2026-12-17
 
 ### Security
