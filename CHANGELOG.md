@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An optional connector's first connection attempt no longer holds up startup** (#172). It was made inline, before the service started serving, with no deadline of its own, so it took as long as the driver took to give up: a service whose optional MongoDB was down or unreachable answered its first request about 31 seconds after start, every time — `connect_timeout` bounds the TCP dial, not the driver's wait for a server — and several optional connectors added their waits up. Optional connectors now make their first attempt at the same time, and startup waits at most 3 seconds for each; one still connecting then is unavailable, and the same attempt finishes in the background, making it available if it connects or handing it to the backoff retries if it fails. A connector is never attempted twice at once, and a driver that ignores its context cannot hold up startup either.
+
 ### Added
 
 - **A daily check opens an issue when rebuilding the published image would clear a vulnerability** (`.github/workflows/image-rebuild-watch.yml`). A scanner reports an Alpine finding as fixed as soon as any Alpine branch ships the fix, often days before the branch the image is built on does, and until then a rebuild produces the same packages: 3.15.0 was published with 15 busybox findings whose fix Alpine 3.24 did not have yet. The check asks the published image's own package repository which installed packages have an update reaching a finding's fixed version, and, when the standard library has findings, whether the golang image the Dockerfile builds from ships a newer Go patch release. If a rebuild would clear something it opens one issue labelled `image-rebuild` listing the findings (never a second while one is open); cutting the release stays manual.

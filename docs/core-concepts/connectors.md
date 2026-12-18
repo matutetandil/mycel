@@ -60,7 +60,7 @@ connector "events_db" {
 
 Without it, every connector counts the same: one that cannot connect stops startup, and one that is down makes `/health/ready` return 503, so an outage of the event store takes down a service that only writes to it in the background. With `optional = true`:
 
-- **Startup:** a failed connection is logged as a warning and retried in the background with backoff (1s, doubling up to 30s); the service starts without it. A connector that is also a source (a queue consumer, a server) is started once it connects.
+- **Startup:** startup waits at most **3 seconds** for an optional connector, and optional connectors connect at the same time, so several cost one wait. One that has not connected by then is unavailable while its attempt finishes in the background — however long its driver takes, such as MongoDB's 30-second server selection — and becomes available if it succeeds. A failed attempt is logged as a warning and retried with backoff (1s, doubling up to 30s). The service starts without it either way. A connector that is also a source (a queue consumer, a server) is started once it connects.
 - **Readiness:** it is not part of `/health/ready`. `/health` still lists it, as `degraded` with the reason, and returns 200.
 - **While it is down:** every use of it — an aspect action, a step, a destination, an enrich — fails at once with "connector … is unavailable", instead of waiting for a driver timeout. An async aspect logs and counts that like any other failure.
 - **Metric:** `mycel_connector_connected{connector}` is 1 once it is connected and 0 while it retries.
