@@ -49,6 +49,8 @@ service {
   version    = "2.1.0"          # Service version
   admin_port = 9090             # Health/metrics port when no REST connector (default: 9090)
 
+  trusted_proxies = ["10.0.0.0/8"]  # Proxies whose X-Forwarded-For is believed (default: none)
+
   rate_limit {
     enabled             = true
     requests_per_second = 100
@@ -83,18 +85,60 @@ service {
 | `name` | string | `"mycel-service"` | Service name |
 | `version` | string | `"0.0.0"` | Service version |
 | `admin_port` | int | `9090` | Standalone admin server port |
+| `trusted_proxies` | list | `[]` | Proxies (addresses or CIDR ranges) whose `X-Forwarded-For` / `X-Real-IP` are believed when working out the client address |
+
+#### trusted_proxies
+
+Rate limiting and auth (its rate limit, brute-force lockouts, the address
+recorded on a session) count callers by address. A proxy in front of the
+service reports the address it forwards for in `X-Forwarded-For`, but that
+header is written by whoever sends the request: read from anyone, a client
+sends a new address each time and is never counted twice.
+
+- **No `trusted_proxies` (the default):** the client is the connection's own
+  address. Forwarded headers are ignored.
+- **The connection comes from a listed proxy:** the client is the right-most
+  `X-Forwarded-For` entry that is not itself a listed proxy (each proxy appends
+  what it saw, so anything further left was written by the client), or
+  `X-Real-IP` when there is no `X-Forwarded-For`.
+
+Behind a router or a load balancer that is not listed, every client has the
+proxy's address — they share one budget. The service logs, once per sender,
+`forwarded client address ignored` with the sender's address when a forwarded
+header arrives from a proxy it does not trust: that is the address to add.
+Behind Cosmo, also make the router forward the header to the subgraph (see
+[Federation](../advanced/federation.md#rate-limiting-behind-the-router)).
+
+Before 3.18.0 the first `X-Forwarded-For` entry was believed from anyone.
 
 ### rate_limit attributes
+
+A `rate_limit` block applies to every server the service runs: REST, GraphQL,
+gRPC, SOAP, SSE, WebSocket and TCP. What one count is:
+
+| Server | Counted | Refused with |
+|--------|---------|--------------|
+| REST, SOAP | each HTTP request | `429` (SOAP: with a fault) |
+| GraphQL | each HTTP request, before it is parsed — a batch is one | `429` with `{"errors":[{"message":"rate limit exceeded","extensions":{"code":"RATE_LIMITED"}}]}` |
+| gRPC | each unary call and each opened stream, before authentication | `RESOURCE_EXHAUSTED` |
+| SSE, WebSocket | each connection attempt, before the upgrade | `429` |
+| TCP | each accepted connection (the peer's address; TCP carries no forwarded one) | connection closed |
+
+`exclude_paths` match as prefixes; on gRPC they match the full method name
+(`"/grpc.health.v1.Health/"`). A `header:<name>` key reads gRPC metadata.
+
+Without a `rate_limit` block, staging and production turn a limit on by
+themselves (100 per second, burst 200) on **REST only**, as before 3.18.0.
 
 | Attribute | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `enabled` | bool | `true` | Enable/disable rate limiting |
 | `requests_per_second` | float | `100` | Token refill rate |
 | `burst` | int | `200` | Max burst size |
-| `key_extractor` | string | `"ip"` | Client identifier |
+| `key_extractor` | string | `"ip"` | Client identifier: `"ip"` (resolved with `trusted_proxies`), `"header:<name>"`, `"query:<name>"`, `"combined"` (address + User-Agent). A header or query key is whatever the caller sends: use it for an identity the service checks, such as an API key |
 | `exclude_paths` | list | `["/health", "/metrics"]` | Paths excluded from limiting |
 | `enable_headers` | bool | `true` | Add X-RateLimit-* headers |
-| `storage` | string | `""` | Cache connector name for distributed rate limiting (e.g., `"redis_cache"`) |
+| `storage` | string | `""` | Redis cache connector holding the counts, shared by every replica (e.g., `"redis_cache"`). Before 3.18.0 HTTP requests were counted per replica even with it set |
 
 ### workflow attributes
 

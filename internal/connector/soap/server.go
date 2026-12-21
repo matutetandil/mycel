@@ -3,7 +3,6 @@ package soap
 import (
 	"context"
 	"fmt"
-	"github.com/matutetandil/mycel/v3/internal/httpserve"
 	"io"
 	"log/slog"
 	"net"
@@ -15,6 +14,8 @@ import (
 	"github.com/matutetandil/mycel/v3/internal/connector"
 	"github.com/matutetandil/mycel/v3/internal/connector/httpshare"
 	"github.com/matutetandil/mycel/v3/internal/flow"
+	"github.com/matutetandil/mycel/v3/internal/httpserve"
+	"github.com/matutetandil/mycel/v3/internal/ratelimit"
 )
 
 // HandlerFunc handles a SOAP operation request.
@@ -42,6 +43,30 @@ type Server struct {
 	// exposeHeaders narrows input.headers to the names listed; nil keeps
 	// every header.
 	exposeHeaders []string
+
+	// rateLimiter is the service-wide limit, set by the runtime when the
+	// service writes a rate_limit block. Nil means unlimited.
+	rateLimiter *ratelimit.Limiter
+}
+
+// SetRateLimiter sets the service-wide rate limiter (runtime.RateLimitRegistrar).
+func (s *Server) SetRateLimiter(rl *ratelimit.Limiter) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rateLimiter = rl
+}
+
+// refuseRateLimited answers a request over the limit with a 429 carrying a
+// fault the caller's SOAP stack can parse — the sender's fault, since waiting
+// and sending again is what fixes it.
+func (s *Server) refuseRateLimited(w http.ResponseWriter, _ *http.Request) {
+	code := "Client"
+	if s.soapVersion == "1.2" {
+		code = "soap:Sender"
+	}
+	w.Header().Set("Content-Type", ContentTypeForVersion(s.soapVersion))
+	w.WriteHeader(http.StatusTooManyRequests)
+	w.Write(FaultEnvelope(s.soapVersion, code, "rate limit exceeded", ""))
 }
 
 // NewServer creates a new SOAP server connector.
@@ -112,9 +137,15 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/", s.handleSOAPRequest)
 	mux.HandleFunc("/wsdl", s.handleWSDLRequest)
 
+	var handler http.Handler = mux
+	if s.rateLimiter != nil {
+		handler = s.rateLimiter.Handler(mux, s.refuseRateLimited)
+		s.logger.Info("rate limiting enabled", "connector", s.name)
+	}
+
 	s.server = &http.Server{
 		Addr:         fmt.Sprintf(":%d", s.port),
-		Handler:      mux,
+		Handler:      handler,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,

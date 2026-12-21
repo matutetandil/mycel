@@ -1,11 +1,14 @@
 package ratelimit
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/matutetandil/mycel/v3/internal/clientip"
 )
 
 func TestLimiter_Basic(t *testing.T) {
@@ -202,11 +205,16 @@ func TestLimiter_KeyExtractor_Header(t *testing.T) {
 }
 
 func TestLimiter_XForwardedFor(t *testing.T) {
+	proxies, err := clientip.New([]string{"10.0.0.0/8"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	limiter := New(&Config{
 		Enabled:           true,
 		RequestsPerSecond: 10,
 		Burst:             2,
 		KeyExtractor:      "ip",
+		ClientIP:          proxies,
 	})
 	defer limiter.Close()
 
@@ -214,36 +222,37 @@ func TestLimiter_XForwardedFor(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	// Use X-Forwarded-For
-	for i := 0; i < 2; i++ {
+	send := func(remote, xff string) int {
 		req := httptest.NewRequest("GET", "/test", nil)
-		req.Header.Set("X-Forwarded-For", "10.0.0.1, 192.168.1.1")
+		req.RemoteAddr = remote
+		req.Header.Set("X-Forwarded-For", xff)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
 
-		if rec.Code != http.StatusOK {
-			t.Errorf("request %d should return 200, got %d", i, rec.Code)
+	// A client calling directly cannot escape the limit by changing the
+	// header on every request.
+	for i := 0; i < 2; i++ {
+		if code := send("203.0.113.7:1000", fmt.Sprintf("198.51.100.%d", i)); code != http.StatusOK {
+			t.Fatalf("request %d = %d", i, code)
 		}
 	}
-
-	// Should use first IP from X-Forwarded-For
-	req := httptest.NewRequest("GET", "/test", nil)
-	req.Header.Set("X-Forwarded-For", "10.0.0.1, 192.168.1.1")
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusTooManyRequests {
-		t.Errorf("rate limited request should return 429, got %d", rec.Code)
+	if code := send("203.0.113.7:1000", "198.51.100.200"); code != http.StatusTooManyRequests {
+		t.Errorf("a new X-Forwarded-For from the same direct client = %d, want 429", code)
 	}
 
-	// Different X-Forwarded-For should have separate limit
-	req = httptest.NewRequest("GET", "/test", nil)
-	req.Header.Set("X-Forwarded-For", "10.0.0.2")
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Errorf("different IP should return 200, got %d", rec.Code)
+	// Behind the trusted proxy, each client has its own budget.
+	for i := 0; i < 2; i++ {
+		if code := send("10.0.0.5:1000", "192.0.2.1"); code != http.StatusOK {
+			t.Fatalf("proxied request %d = %d", i, code)
+		}
+	}
+	if code := send("10.0.0.5:1000", "192.0.2.1"); code != http.StatusTooManyRequests {
+		t.Errorf("third request from the same proxied client = %d, want 429", code)
+	}
+	if code := send("10.0.0.5:1000", "192.0.2.2"); code != http.StatusOK {
+		t.Errorf("another client behind the same proxy = %d, want 200", code)
 	}
 }
 

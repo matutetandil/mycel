@@ -14,6 +14,7 @@ import (
 
 	"github.com/matutetandil/mycel/v3/internal/aspect"
 	"github.com/matutetandil/mycel/v3/internal/auth"
+	"github.com/matutetandil/mycel/v3/internal/clientip"
 	"github.com/matutetandil/mycel/v3/internal/connector"
 	"github.com/matutetandil/mycel/v3/internal/flow"
 	"github.com/matutetandil/mycel/v3/internal/functions"
@@ -150,8 +151,13 @@ type ServiceConfig struct {
 	Name      string
 	Version   string
 	AdminPort int // Port for standalone health/metrics server (default: 9090)
-	RateLimit *RateLimitConfig
-	Workflow  *WorkflowConfig
+	// TrustedProxies are the proxies (addresses or CIDR ranges) whose
+	// X-Forwarded-For and X-Real-IP headers are believed. Rate limiting and
+	// auth both key on the client address this resolves; with none listed,
+	// the client is the connection's own address.
+	TrustedProxies []string
+	RateLimit      *RateLimitConfig
+	Workflow       *WorkflowConfig
 }
 
 // WorkflowConfig holds workflow persistence configuration.
@@ -769,6 +775,9 @@ func mergeServiceConfig(base, overlay *ServiceConfig) *ServiceConfig {
 	if overlay.AdminPort != 0 {
 		merged.AdminPort = overlay.AdminPort
 	}
+	if overlay.TrustedProxies != nil {
+		merged.TrustedProxies = overlay.TrustedProxies
+	}
 	if overlay.RateLimit != nil {
 		merged.RateLimit = overlay.RateLimit
 	}
@@ -785,6 +794,7 @@ func parseServiceBlock(block *hcl.Block, ctx *hcl.EvalContext) (*ServiceConfig, 
 			{Name: "name"},
 			{Name: "version"},
 			{Name: "admin_port"},
+			{Name: "trusted_proxies"},
 		},
 		Blocks: []hcl.BlockHeaderSchema{
 			{Type: "rate_limit"},
@@ -825,6 +835,24 @@ func parseServiceBlock(block *hcl.Block, ctx *hcl.EvalContext) (*ServiceConfig, 
 			return nil, fmt.Errorf("service admin_port error: %s", err)
 		}
 		svc.AdminPort = port
+	}
+
+	if attr, ok := content.Attributes["trusted_proxies"]; ok {
+		val, diags := attr.Expr.Value(ctx)
+		if diags.HasErrors() {
+			return nil, fmt.Errorf("service trusted_proxies error: %s", diags.Error())
+		}
+		if !val.CanIterateElements() {
+			return nil, fmt.Errorf("service trusted_proxies must be a list of addresses or CIDR ranges")
+		}
+		proxies := []string{}
+		for _, v := range val.AsValueSlice() {
+			proxies = append(proxies, stringOrEmpty(v))
+		}
+		if err := clientip.Validate(proxies); err != nil {
+			return nil, fmt.Errorf("service %w", err)
+		}
+		svc.TrustedProxies = proxies
 	}
 
 	// Parse nested blocks

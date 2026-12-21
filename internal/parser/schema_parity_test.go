@@ -162,6 +162,10 @@ func sampleValue(a schema.Attr) string {
 		}
 		return fmt.Sprintf("%q", a.Values[0])
 	}
+	// A list of network addresses: the parser checks each one, and "a" is not.
+	if a.Name == "trusted_proxies" {
+		return `["10.0.0.0/8"]`
+	}
 	switch a.Type {
 	case schema.TypeNumber:
 		// Distinct per attribute, because some numbers may not be equal to

@@ -13,6 +13,7 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/matutetandil/mycel/v3/internal/connector"
 	"github.com/matutetandil/mycel/v3/internal/connector/httpshare"
+	"github.com/matutetandil/mycel/v3/internal/ratelimit"
 	"github.com/matutetandil/mycel/v3/internal/validate"
 )
 
@@ -51,6 +52,17 @@ type ServerConnector struct {
 	// included, encoded the raw error text into its response in production
 	// as anywhere else.
 	environment string
+
+	// rateLimiter is the service-wide limit, set by the runtime when the
+	// service writes a rate_limit block. Nil means unlimited.
+	rateLimiter *ratelimit.Limiter
+}
+
+// SetRateLimiter sets the service-wide rate limiter (runtime.RateLimitRegistrar).
+func (c *ServerConnector) SetRateLimiter(rl *ratelimit.Limiter) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.rateLimiter = rl
 }
 
 // NewServer creates a new GraphQL server connector.
@@ -306,7 +318,7 @@ func (c *ServerConnector) Start(ctx context.Context) error {
 		Type:         "graphql",
 		Host:         c.config.Host,
 		Port:         c.config.Port,
-		Handler:      c.corsMiddleware(c.mux),
+		Handler:      c.corsMiddleware(c.limited(c.mux)),
 		Routes:       c.routes,
 		Builtins:     c.builtins,
 		Fallbacks:    c.fallbacks,
@@ -567,6 +579,30 @@ func (c *ServerConnector) answerTimeout(w http.ResponseWriter, r *http.Request) 
 			}},
 		})
 	})).ServeHTTP(w, r)
+}
+
+// limited applies the service-wide rate limit in front of h, before a request
+// is read or parsed: one HTTP request is one count, however many operations
+// it batches. Inside the CORS middleware, so a browser can read the refusal.
+func (c *ServerConnector) limited(h http.Handler) http.Handler {
+	if c.rateLimiter == nil {
+		return h
+	}
+	c.logger.Info("rate limiting enabled", "connector", c.name)
+	return c.rateLimiter.Handler(h, refuseRateLimited)
+}
+
+// refuseRateLimited answers a request over the limit with a 429 whose body is
+// a GraphQL error a client can read, with a code to branch on.
+func refuseRateLimited(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusTooManyRequests)
+	json.NewEncoder(w).Encode(GraphQLResponse{
+		Errors: []GraphQLError{{
+			Message:    "rate limit exceeded",
+			Extensions: map[string]interface{}{"code": "RATE_LIMITED"},
+		}},
+	})
 }
 
 // writeGraphQLError writes a GraphQL error response.

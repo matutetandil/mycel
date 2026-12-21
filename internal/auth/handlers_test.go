@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/matutetandil/mycel/v3/internal/clientip"
 )
 
 // The auth endpoints are the public face of the whole package: whatever the
@@ -336,8 +338,16 @@ func TestUserToResponseOmitsEmptyOptionalFields(t *testing.T) {
 }
 
 func TestGetClientIP(t *testing.T) {
-	// The order matters: a proxy header must win over RemoteAddr, or rate
-	// limiting and lockout end up counting every user as the same client.
+	// A forwarded header is believed only from a trusted proxy. Believed from
+	// anyone, a client attempting logins sends a new X-Forwarded-For each
+	// time and the per-address limit and lockout never see it twice.
+	proxies, err := clientip.New([]string{"192.0.2.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientip.SetDefault(proxies)
+	defer clientip.SetDefault(nil)
+
 	tests := []struct {
 		name    string
 		headers map[string]string
@@ -345,9 +355,10 @@ func TestGetClientIP(t *testing.T) {
 		want    string
 	}{
 		{"falls back to RemoteAddr", nil, "192.0.2.5:1234", "192.0.2.5"},
-		{"X-Real-IP wins over RemoteAddr", map[string]string{"X-Real-IP": "203.0.113.9"}, "192.0.2.5:1234", "203.0.113.9"},
+		{"X-Real-IP from a trusted proxy", map[string]string{"X-Real-IP": "203.0.113.9"}, "192.0.2.5:1234", "203.0.113.9"},
 		{"X-Forwarded-For wins over X-Real-IP", map[string]string{"X-Forwarded-For": "198.51.100.7", "X-Real-IP": "203.0.113.9"}, "192.0.2.5:1234", "198.51.100.7"},
-		{"the first entry of a forwarded chain is the client", map[string]string{"X-Forwarded-For": "198.51.100.7, 203.0.113.9"}, "192.0.2.5:1234", "198.51.100.7"},
+		{"the address the proxy saw, not what the client wrote", map[string]string{"X-Forwarded-For": "1.2.3.4, 198.51.100.7"}, "192.0.2.5:1234", "198.51.100.7"},
+		{"a direct client's forwarded header is ignored", map[string]string{"X-Forwarded-For": "1.2.3.4", "X-Real-IP": "5.6.7.8"}, "198.51.100.20:1234", "198.51.100.20"},
 	}
 
 	for _, tc := range tests {

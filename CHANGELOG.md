@@ -7,16 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+### Security
 
-- **`??` on a key read by index raised "no such key" when the key was missing.** `input.headers['cf-ipcountry'] ?? ''` — the only way to read a header with a hyphen — failed on any request without the header instead of taking the default. A path indexed with a string literal is now checked with `in` at each step, as a dotted path already was with `has()`.
+- **The client address is no longer taken from `X-Forwarded-For` sent by anyone** (#182). Rate limiting and auth (its rate limit, brute-force lockouts, the address recorded on a session) read the first `X-Forwarded-For` entry, then `X-Real-IP`, from any caller. A client reaching the service directly sent a new address on every request or login attempt and was never limited or locked out. Forwarded headers are now read only from a proxy listed in the new `service { trusted_proxies = [...] }` (addresses or CIDR ranges), and the client is the right-most entry that is not itself a trusted proxy.
 
-- **A flow's default cache key included the request's headers.** A REST flow with `cache {}` and no `key` rendered `input.headers` into the key, so two clients with a different `User-Agent` never shared an entry, an invalidation by the flow's name and parameters missed, and the caller's `Authorization` became part of the key's name in Redis. Headers are now left out, as GraphQL's selection already was. With the headers now reaching GraphQL, gRPC and SOAP flows too, they are also kept out of the filters a read builds from the input.
+  **Before upgrading:** a service behind a load balancer, ingress or router that is not listed will see every client as that proxy, so all of them share one rate limit budget. List the proxy in `trusted_proxies`. The service logs `forwarded client address ignored` once per sender with the address to add. Behind Cosmo, the router also needs a rule propagating `X-Forwarded-For` (see the federation guide).
 
 ### Added
 
+- **`service { trusted_proxies = [...] }`** (#182): the proxies whose forwarded headers are believed, shared by rate limiting and auth. Validated at parse time.
 - **GraphQL, gRPC and SOAP flows read the request headers as `input.headers`** (#183), the way a REST flow always has: names lowercased, first value. GraphQL passes them to queries, mutations and entity (`_entities`) flows, every field of a request seeing the same ones, and never takes them from the operation — an argument or variable named `headers` cannot stand in for them. gRPC passes the call's metadata; SOAP the HTTP headers, `soapaction` included. The use-cases guide already said headers and metadata reached flows from any source; for GraphQL and gRPC it was not true.
 - **`expose_headers = [...]` on the REST, GraphQL, gRPC and SOAP servers** narrows `input.headers` to the names listed, so a flow does not see `authorization` or cookies unless asked. Without it every header is there, as before; an empty list exposes none.
+
+### Fixed
+
+- **A `rate_limit` block applies to every server, not only REST** (#182). GraphQL, gRPC, SOAP, SSE, WebSocket and TCP accepted any number of requests. GraphQL counts each HTTP request before parsing it and refuses with a 429 carrying `{"errors":[{"message":"rate limit exceeded","extensions":{"code":"RATE_LIMITED"}}]}`; gRPC counts each call and each opened stream before authentication (`RESOURCE_EXHAUSTED`, `exclude_paths` match the full method, `header:` keys read metadata); SOAP answers a 429 with a fault; SSE and WebSocket count connection attempts before the upgrade; TCP counts accepted connections. The limit staging and production turn on by themselves without a `rate_limit` block still covers REST only, as before, so upgrading does not start refusing traffic on a server that never asked for a limit.
+- **`rate_limit { storage = "<redis>" }` was not used for HTTP requests.** The middleware counted in memory even with the store configured, so each replica allowed the full limit. It now counts in the shared store (falling back to memory if Redis fails), and `X-RateLimit-Remaining` reports what the store says.
+- **A hot reload kept the old rate limiter.** A `rate_limit` block added, changed or removed while the service ran had no effect until a restart, and a limiter shared through Redis kept the client of the connector the reload had closed. The limiter is now rebuilt with the configuration, and restored if the reload fails.
+- **`??` on a key read by index raised "no such key" when the key was missing.** `input.headers['cf-ipcountry'] ?? ''` — the only way to read a header with a hyphen — failed on any request without the header instead of taking the default. A path indexed with a string literal is now checked with `in` at each step, as a dotted path already was with `has()`.
+- **A flow's default cache key included the request's headers.** A REST flow with `cache {}` and no `key` rendered `input.headers` into the key, so two clients with a different `User-Agent` never shared an entry, an invalidation by the flow's name and parameters missed, and the caller's `Authorization` became part of the key's name in Redis. Headers are now left out, as GraphQL's selection already was. With the headers now reaching GraphQL, gRPC and SOAP flows too, they are also kept out of the filters a read builds from the input.
 
 ## [3.17.0] - 2026-12-21
 

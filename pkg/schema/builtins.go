@@ -796,6 +796,7 @@ func ServiceSchema() Block {
 			{Name: "name", Doc: "Service name", Type: TypeString, Required: true},
 			{Name: "version", Doc: "Service version", Type: TypeString},
 			{Name: "admin_port", Doc: "Admin server port (health, metrics, debug)", Type: TypeNumber},
+			{Name: "trusted_proxies", Doc: "Proxies (addresses or CIDR ranges) whose X-Forwarded-For is believed when working out the client address", Type: TypeList},
 		},
 		Children: []Block{
 			{Type: "rate_limit", Doc: "Global rate limiting", Attrs: []Attr{
