@@ -26,6 +26,7 @@ connector "api" {
 | `read_timeout` | duration | `15s` | How long a request may take to arrive, body included. `"0s"` for no limit |
 | `write_timeout` | duration | `15s` | How long a request may take to be answered. See [Timeouts](#timeouts). `"0s"` for no limit |
 | `idle_timeout` | duration | `60s` | How long a kept-alive connection may wait for its next request |
+| `expose_headers` | list | every header | The request headers a flow reads as `input.headers` (e.g. `["user-agent", "x-request-id"]`); an empty list: none |
 
 The server speaks plain HTTP. There is no `tls` block on it and no certificate
 to configure: terminate TLS in front of Mycel — an ingress, a load balancer, a

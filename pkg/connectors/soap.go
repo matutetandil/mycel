@@ -8,6 +8,7 @@ type SOAPSchema struct{}
 func (SOAPSchema) ConnectorSchema() schema.Block {
 	return schema.Block{
 		Attrs: []schema.Attr{
+			{Name: "expose_headers", Doc: "Server: the request headers (gRPC: metadata) a flow reads as input.headers; without it, every one", Type: schema.TypeList},
 			{Name: "endpoint", Doc: "SOAP service endpoint URL", Type: schema.TypeString},
 			{Name: "port", Doc: "SOAP server port", Type: schema.TypeNumber},
 			{Name: "soap_version", Doc: "SOAP protocol version", Type: schema.TypeString, Values: []string{"1.1", "1.2"}},

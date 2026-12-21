@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/reflection"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protodesc"
@@ -483,6 +485,8 @@ func (c *ServerConnector) serveUnary(ctx context.Context, md *desc.MethodDescrip
 		return nil, err
 	}
 
+	c.addHeaders(ctx, inputData)
+
 	// Call handler
 	result, err := handler(ctx, inputData)
 	// Fire deferred on_drop closure (no-op on success).
@@ -517,6 +521,23 @@ func (c *ServerConnector) serveUnary(ctx context.Context, md *desc.MethodDescrip
 	return outputMsg, nil
 }
 
+// addHeaders puts the call's metadata in the flow's input as input.headers,
+// the way an HTTP server puts its request headers there. Written over any
+// field of the message named "headers", which the caller controls.
+func (c *ServerConnector) addHeaders(ctx context.Context, input map[string]interface{}) {
+	if input == nil {
+		return
+	}
+	md, _ := metadata.FromIncomingContext(ctx)
+	h := make(http.Header, len(md))
+	for name, values := range md {
+		for _, v := range values {
+			h.Add(name, v)
+		}
+	}
+	input["headers"] = connector.InboundHeaders(h, c.config.ExposeHeaders)
+}
+
 // handleDynamicUnary handles a unary RPC call without proto definition.
 func (c *ServerConnector) handleDynamicUnary(ctx context.Context, fullMethod string, handler HandlerFunc, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	// For dynamic calls, we use JSON encoding
@@ -532,7 +553,11 @@ func (c *ServerConnector) handleDynamicUnary(ctx context.Context, fullMethod str
 		}
 	}
 
+	if input == nil {
+		input = map[string]interface{}{}
+	}
 	return c.throughInterceptor(ctx, input, interceptor, fullMethod, func(ctx context.Context) (interface{}, error) {
+		c.addHeaders(ctx, input)
 		return handler(ctx, input)
 	})
 }

@@ -186,7 +186,68 @@ func emitCoalesce(lhs, rhs string) string {
 		check := buildHasChain(lhs)
 		return "(" + check + " ? coalesce(" + lhs + ", " + rhs + ") : " + rhs + ")"
 	}
+	if check, ok := keyedPathGuard(lhs); ok {
+		return "(" + check + " ? coalesce(" + lhs + ", " + rhs + ") : " + rhs + ")"
+	}
 	return "coalesce(" + lhs + ", " + rhs + ")"
+}
+
+// keyedPathGuard is buildHasChain for a path that also indexes a map with a
+// string literal — input.headers['cf-ipcountry'], the only way to name a key
+// with a hyphen. has() cannot wrap an index, so each such step is checked
+// with `in` instead:
+//
+//	input.headers['x-id']  →  has(input.headers) && 'x-id' in input.headers
+//
+// Without it the operand fell to plain coalesce(), which evaluates the index
+// first, and a header the request did not carry failed with "no such key"
+// instead of taking the default.
+func keyedPathGuard(expr string) (string, bool) {
+	expr = strings.TrimSpace(expr)
+	if expr == "" || !isIdentStart(expr[0]) {
+		return "", false
+	}
+	i := 1
+	for i < len(expr) && isIdentChar(expr[i]) {
+		i++
+	}
+	prefix := expr[:i]
+	var checks []string
+	indexed := false
+	for i < len(expr) {
+		switch expr[i] {
+		case '.':
+			j := i + 1
+			if j >= len(expr) || !isIdentStart(expr[j]) {
+				return "", false
+			}
+			for j < len(expr) && isIdentChar(expr[j]) {
+				j++
+			}
+			prefix += expr[i:j]
+			checks = append(checks, "has("+prefix+")")
+			i = j
+		case '[':
+			if i+1 >= len(expr) || (expr[i+1] != '\'' && expr[i+1] != '"') {
+				return "", false
+			}
+			end := skipString(expr, i+1)
+			if end >= len(expr) || expr[end] != ']' {
+				return "", false
+			}
+			key := expr[i+1 : end]
+			checks = append(checks, key+" in "+prefix)
+			prefix += expr[i : end+1]
+			indexed = true
+			i = end + 1
+		default:
+			return "", false
+		}
+	}
+	if !indexed {
+		return "", false
+	}
+	return strings.Join(checks, " && "), true
 }
 
 // buildHasChain produces a chain of has() checks covering every parent

@@ -44,6 +44,7 @@ connector "grpc_service" {
 | `proto_path` | string | Directory containing `.proto` files |
 | `proto_files` | list | Specific `.proto` files to load |
 | `reflection` | bool | Enable gRPC reflection (default: `true`) |
+| `expose_headers` | list | The call metadata a flow reads as `input.headers` (server; default: every entry, lowercased keys, first value; an empty list: none) |
 | `insecure` | bool | Disable TLS (client, default: `false`) |
 | `tls.cert` | string | Certificate this connector presents |
 | `tls.key` | string | Private key for `tls.cert` |

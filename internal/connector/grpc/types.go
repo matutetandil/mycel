@@ -16,6 +16,10 @@ type ServerConfig struct {
 	Auth       *AuthConfig // Server-side authentication
 	MaxRecv    int         // Max receive message size in MB (default: 4)
 	MaxSend    int         // Max send message size in MB (default: 4)
+
+	// ExposeHeaders narrows the request metadata a flow reads as
+	// input.headers to the names listed. Nil keeps every entry.
+	ExposeHeaders []string
 }
 
 // AuthConfig holds authentication configuration for gRPC servers.

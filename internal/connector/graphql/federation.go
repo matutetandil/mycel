@@ -230,6 +230,18 @@ func (f *FederationSupport) CreateEntitiesField() *graphql.Field {
 					continue
 				}
 
+				// The request's headers reach an entity flow as they reach
+				// a query's: input.headers, on a copy so the representation
+				// the router sent is left as it was.
+				if headers := inboundHeadersFrom(p.Context); headers != nil {
+					withHeaders := make(map[string]interface{}, len(repMap)+1)
+					for k, v := range repMap {
+						withHeaders[k] = v
+					}
+					withHeaders["headers"] = headers
+					repMap = withHeaders
+				}
+
 				result, err := entity.Resolver(p.Context, repMap)
 				if err != nil {
 					// A resolver that failed is not an entity that does not

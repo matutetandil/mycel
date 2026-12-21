@@ -121,8 +121,10 @@ Supported methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and `QUERY` — the 
 | `input.<param>` | Path | Path parameters by name (`input.id`, `input.user_id`) |
 | `input.<param>` | Query | Query string parameters by name (`input.page`, `input.limit`) |
 | `input.<field>` | Body | JSON/XML body fields merged directly (POST/PUT/PATCH/QUERY, and DELETE when it carries one) |
-| `input.headers` | Headers | Map of all request headers (lowercased keys) |
+| `input.headers` | Headers | Map of all request headers (lowercased keys, first value) |
 | `input.<field>` | Multipart | File uploads: `{filename, size, content_type, data}` (base64) |
+
+The connector's `expose_headers = [...]` narrows the map to the names it lists (an empty list: none), so a flow sees `authorization` or `cookie` only when asked for.
 
 ```hcl
 from {
@@ -148,6 +150,9 @@ from {
 | Variable | Source | Description |
 |----------|--------|-------------|
 | `input.<arg>` | Arguments | GraphQL arguments passed to the field resolver |
+| `input.headers` | Headers | The HTTP request's headers, as REST gives them (lowercased keys, first value). Queries, mutations and entity (`_entities`) flows; every field of one request sees the same. Never from arguments or variables: an argument named `headers` is replaced |
+
+The connector's `expose_headers = [...]` narrows the map to the names it lists (an empty list: none), so a flow sees `authorization` or `cookie` only when asked for.
 
 ```hcl
 from {
@@ -173,6 +178,9 @@ from {
 | Variable | Source | Description |
 |----------|--------|-------------|
 | `input.<field>` | Proto message | All protobuf message fields (decoded via JSON) |
+| `input.headers` | Metadata | The call's metadata (lowercased keys, first value). A message field named `headers` is replaced |
+
+The connector's `expose_headers = [...]` narrows the map to the names it lists (an empty list: none), so a flow sees `authorization` or `cookie` only when asked for.
 
 ```hcl
 from {
@@ -200,6 +208,9 @@ Extracted from the SOAP envelope body element name.
 | Variable | Source | Description |
 |----------|--------|-------------|
 | `input.<field>` | SOAP body | Parameters parsed from the SOAP envelope body |
+| `input.headers` | Headers | The HTTP request's headers (lowercased keys, first value), `soapaction` included. A body element named `headers` is replaced |
+
+The connector's `expose_headers = [...]` narrows the map to the names it lists (an empty list: none), so a flow sees `authorization` or `cookie` only when asked for.
 
 ```hcl
 from {

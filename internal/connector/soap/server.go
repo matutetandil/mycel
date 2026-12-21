@@ -40,6 +40,10 @@ type Server struct {
 	handlers map[string]HandlerFunc
 	started  bool
 
+	// exposeHeaders narrows input.headers to the names listed; nil keeps
+	// every header.
+	exposeHeaders []string
+
 	// rateLimiter is the service-wide limit, set by the runtime when the
 	// service writes a rate_limit block. Nil means unlimited.
 	rateLimiter *ratelimit.Limiter
@@ -200,6 +204,13 @@ func (s *Server) handleSOAPRequest(w http.ResponseWriter, r *http.Request) {
 		s.writeFault(w, "Client", fmt.Sprintf("Unknown operation: %s", operation), "")
 		return
 	}
+
+	// The request's headers, as a REST flow reads them. Written over any
+	// element of the body named "headers", which the caller controls.
+	if params == nil {
+		params = map[string]interface{}{}
+	}
+	params["headers"] = connector.InboundHeaders(r.Header, s.exposeHeaders)
 
 	// Execute handler
 	result, err := handler(r.Context(), params)

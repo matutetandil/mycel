@@ -165,3 +165,27 @@ func TestTheValidationErrorIsRecognisableToAspects(t *testing.T) {
 		}
 	}
 }
+
+// The request's headers reach every HTTP-shaped flow as input.headers, and
+// they were rendered into the default key: two clients with a different
+// User-Agent never shared an entry, an invalidation naming the flow and its
+// parameters missed, and a caller's Authorization became part of the key's
+// name in Redis.
+func TestDefaultCacheKeyLeavesTheHeadersOut(t *testing.T) {
+	h := handlerWithCache("get_product", &flow.CacheConfig{})
+	key := func(agent string) string {
+		return h.buildCacheKey(map[string]interface{}{
+			"id":      7,
+			"headers": map[string]interface{}{"user-agent": agent, "authorization": "Bearer secret-token"},
+		})
+	}
+	if a, b := key("curl/8"), key("Mozilla/5.0"); a != b {
+		t.Errorf("two clients got two keys for the same request:\n  %s\n  %s", a, b)
+	}
+	if k := key("curl/8"); k != "get_product:id=7" {
+		t.Errorf("key = %q, want get_product:id=7", k)
+	}
+	if strings.Contains(key("x"), "secret-token") {
+		t.Error("the caller's token is in the cache key")
+	}
+}

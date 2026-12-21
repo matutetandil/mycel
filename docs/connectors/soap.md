@@ -88,6 +88,7 @@ Exposes SOAP operations as an HTTP endpoint. Implements `RouteRegistrar` and `St
 | port | number | yes | - | HTTP port to listen on |
 | soap_version | string | no | `"1.1"` | Protocol version: `"1.1"` or `"1.2"` |
 | namespace | string | no | - | Service XML namespace |
+| expose_headers | list | no | every header | The request headers a flow reads as `input.headers` (lowercased keys, first value); an empty list: none |
 
 ### Example
 

@@ -34,6 +34,10 @@ type ServerConfig struct {
 	// PlaygroundPath is the path for the playground (default: /playground).
 	PlaygroundPath string
 
+	// ExposeHeaders narrows the request headers a flow reads as
+	// input.headers to the names listed. Nil keeps every header.
+	ExposeHeaders []string
+
 	// Endpoint is the GraphQL endpoint path (default: /graphql).
 	Endpoint string
 
