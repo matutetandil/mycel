@@ -3,6 +3,7 @@ package graphql
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -470,5 +471,8 @@ func (f *FederationSupport) GetEntityNames() []string {
 	for name := range f.entities {
 		names = append(names, name)
 	}
+	// In name order: the published schema prints the entities from this
+	// list, and it has to read the same on every start.
+	sort.Strings(names)
 	return names
 }
