@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.18.0] - 2026-12-21
+
 ### Security
 
 - **The client address is no longer taken from `X-Forwarded-For` sent by anyone** (#182). Rate limiting and auth (its rate limit, brute-force lockouts, the address recorded on a session) read the first `X-Forwarded-For` entry, then `X-Real-IP`, from any caller. A client reaching the service directly sent a new address on every request or login attempt and was never limited or locked out. Forwarded headers are now read only from a proxy listed in the new `service { trusted_proxies = [...] }` (addresses or CIDR ranges), and the client is the right-most entry that is not itself a trusted proxy.
