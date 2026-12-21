@@ -131,7 +131,15 @@ than one `to`, which wrote nothing before that release.
 
 The attribute exists from 3.19.0. An older binary does not know it and refuses
 the configuration as an unsupported argument — still an error rather than a
-configuration running on a release it was not written for.
+configuration running on a release it was not written for. On 3.16.0, for
+example:
+
+```
+Error: validation failed: failed to parse /cfg/config.mycel: service parse error: service block error: /cfg/config.mycel:3,3-19: Unsupported argument; An argument named "required_version" is not expected here.
+```
+
+That error means the binary is older than 3.19.0: run a newer release, or the
+one the attribute asks for.
 
 #### trusted_proxies
 
