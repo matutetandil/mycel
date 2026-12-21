@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.17.0] - 2026-12-21
+
 ### Added
 
 - **`list(T)` declares a list whose elements have a type** (#176). `array` in a `type` block is any list, published to GraphQL as `[JSON]`, so a list of records or of strings needed a schema file. `items = list(OrderItem)`, `tags = list(string)` or `notes = list(string, { required = false })` (constraints after the element type) validates each element against its type, naming an error by its path (`items[2].sku`), refuses a null element, and is published as `[OrderItem!]!` (`[OrderItemInput!]` in the generated input). `mycel export graphql-schema`, `export openapi` and `export asyncapi` describe the elements too.
