@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.19.0] - 2026-12-21
+
 ### Added
 
 - **`service { required_version = ">= 3.19, < 4" }`** (#187) declares which Mycel releases a configuration needs. A configuration and its binary ship separately (a ConfigMap and an image tag), and one written for a newer release failed on the first attribute the binary did not know, with an "unsupported argument" error, or ran and did something else because it relied on a fix the binary does not have. The requirement is read from every file before anything else is parsed, so a release that does not satisfy it says `this configuration requires mycel >= 3.19, < 4 (...); this is mycel 3.18.0` instead. `start`, `validate`, `check`, the editor and hot reload all check it; a reload asking for another release is refused and the service keeps its configuration. Constraints are the plugin ones (`>=`, `<`, `^`, `~`, comma-separated). Note that `~> 3.19` allows only 3.19.x, unlike Terraform; write `>= 3.19, < 4` for the rest of the major.
