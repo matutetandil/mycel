@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The HCL-first SDL a federated GraphQL server publishes is the same text on every start, and every type it uses is declared** (#178). 3.16.0 put the root fields and their arguments in order, but object types, generated `<Type>Input`s, their fields and the entities were still printed from maps, so the same configuration published a different `_service { sdl }` on each start and a router or schema registry comparing text saw a changed subgraph on every rollout. They are now printed in name order. A service with no queries published an empty `type Query {}`, which is not valid GraphQL; it now leaves `Query` out, as it already did for an empty `Mutation` or `Subscription` (Cosmo composes such a subgraph, the supergraph's `Query` comes from the others). And a field typed by an `enum` constraint or by `format = "email" | "url" | "uuid"` named an enum or scalar (`StatusEnum`, `Email`, …) the published schema never declared; those are now declared, enum values in order.
+
 ## [3.16.0] - 2026-12-18
 
 ### Added

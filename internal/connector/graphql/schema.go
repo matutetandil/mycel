@@ -1038,24 +1038,22 @@ func (b *SchemaBuilder) generateSDL() string {
 	// composes, so it has to say what the running schema takes, and say it
 	// the same way on every start.
 	writeRoot := func(name string, fields graphql.Fields, skip ...string) {
-		if len(fields) == 0 {
+		names := sortedFieldNames(fields, skip...)
+		if len(names) == 0 {
+			// A type with no fields is not GraphQL. A subgraph that serves
+			// no queries says nothing about Query, as for the other roots;
+			// the federation fields are the router's to add.
 			return
 		}
 		sb.WriteString("type " + name + " {\n")
-		for _, fieldName := range sortedFieldNames(fields, skip...) {
+		for _, fieldName := range names {
 			field := fields[fieldName]
 			sb.WriteString("  " + fieldName + formatArgs(field.Args))
 			sb.WriteString(fmt.Sprintf(": %s\n", formatGraphQLType(field.Type)))
 		}
 		sb.WriteString("}\n\n")
 	}
-	sb.WriteString("type Query {\n")
-	for _, fieldName := range sortedFieldNames(b.queryFields, "_service", "_entities") {
-		field := b.queryFields[fieldName]
-		sb.WriteString("  " + fieldName + formatArgs(field.Args))
-		sb.WriteString(fmt.Sprintf(": %s\n", formatGraphQLType(field.Type)))
-	}
-	sb.WriteString("}\n\n")
+	writeRoot("Query", b.queryFields, "_service", "_entities")
 	writeRoot("Mutation", b.mutationFields)
 	writeRoot("Subscription", b.subscriptionFields)
 
@@ -1069,7 +1067,10 @@ func (b *SchemaBuilder) generateSDL() string {
 		}
 	}
 
-	// Add HCL-generated object types — only the ones the schema serves. Every
+	// Add HCL-generated object types — only the ones the schema serves, and
+	// like everything else here in name order, fields too: the converter
+	// keeps them in maps, and printing in map order gave a different text on
+	// every start for the same contract. Every
 	// declared type has an object and a generated input, and printing all of
 	// them published types no field uses; a type declared for validation
 	// alone, named ProductInput next to a Product, came out as an object type
@@ -1077,7 +1078,9 @@ func (b *SchemaBuilder) generateSDL() string {
 	// federation router refuses.
 	reachable := b.reachableTypes()
 	if b.hclConverter != nil {
-		for name, obj := range b.hclConverter.AllTypes() {
+		objects := b.hclConverter.AllTypes()
+		for _, name := range sortedKeys(objects) {
+			obj := objects[name]
 			if !reachable[obj] {
 				continue
 			}
@@ -1095,32 +1098,79 @@ func (b *SchemaBuilder) generateSDL() string {
 				}
 			}
 			sb.WriteString(fmt.Sprintf("type %s {\n", name))
-			for fieldName, field := range obj.Fields() {
-				sb.WriteString(fmt.Sprintf("  %s: %s\n", fieldName, formatGraphQLType(field.Type)))
+			fields := obj.Fields()
+			for _, fieldName := range sortedKeys(fields) {
+				sb.WriteString(fmt.Sprintf("  %s: %s\n", fieldName, formatGraphQLType(fields[fieldName].Type)))
 			}
 			sb.WriteString("}\n\n")
 		}
 
 		// Add HCL-generated input types
-		for name, input := range b.hclConverter.AllInputs() {
+		inputs := b.hclConverter.AllInputs()
+		for _, name := range sortedKeys(inputs) {
+			input := inputs[name]
 			if !reachable[input] {
 				continue
 			}
 			sb.WriteString(fmt.Sprintf("input %s {\n", name))
-			for fieldName, field := range input.Fields() {
-				sb.WriteString(fmt.Sprintf("  %s: %s\n", fieldName, formatGraphQLType(field.Type)))
+			fields := input.Fields()
+			for _, fieldName := range sortedKeys(fields) {
+				sb.WriteString(fmt.Sprintf("  %s: %s\n", fieldName, formatGraphQLType(fields[fieldName].Type)))
 			}
 			sb.WriteString("}\n\n")
 		}
 	}
 
-	// Add scalar definitions
-	sb.WriteString("scalar JSON\n")
-	sb.WriteString("scalar DateTime\n")
-	sb.WriteString("scalar Date\n")
-	sb.WriteString("scalar Time\n")
+	// Enums and scalars the served fields use. A field typed by an enum or a
+	// format constraint (email, url, uuid) named a type the schema never
+	// declared, which a composing router refuses.
+	enums := map[string]*graphql.Enum{}
+	scalars := map[string]bool{}
+	for t := range reachable {
+		switch typ := t.(type) {
+		case *graphql.Enum:
+			enums[typ.Name()] = typ
+		case *graphql.Scalar:
+			scalars[typ.Name()] = true
+		}
+	}
+	for _, name := range sortedKeys(enums) {
+		values := make([]string, 0, len(enums[name].Values()))
+		for _, v := range enums[name].Values() {
+			values = append(values, v.Name)
+		}
+		sort.Strings(values)
+		sb.WriteString("enum " + name + " {\n")
+		for _, v := range values {
+			sb.WriteString("  " + v + "\n")
+		}
+		sb.WriteString("}\n\n")
+	}
+
+	// Add scalar definitions: the four always declared, then any other
+	// custom scalar in use.
+	always := []string{"JSON", "DateTime", "Date", "Time"}
+	for _, name := range always {
+		sb.WriteString("scalar " + name + "\n")
+	}
+	for _, name := range sortedKeys(scalars) {
+		if slices.Contains(always, name) || isBuiltinScalar(name) {
+			continue
+		}
+		sb.WriteString("scalar " + name + "\n")
+	}
 
 	return sb.String()
+}
+
+// isBuiltinScalar reports whether a scalar is one GraphQL defines itself,
+// which a schema must not declare again.
+func isBuiltinScalar(name string) bool {
+	switch name {
+	case "String", "Int", "Float", "Boolean", "ID":
+		return true
+	}
+	return false
 }
 
 // formatGraphQLType formats a graphql.Type to SDL string.
@@ -1170,6 +1220,16 @@ func (b *SchemaBuilder) reachableTypes() map[graphql.Type]bool {
 		}
 	}
 	return seen
+}
+
+// sortedKeys returns a map's keys in order.
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // sortedFieldNames returns a field map's names in order, without skip.
