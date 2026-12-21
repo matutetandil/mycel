@@ -166,6 +166,10 @@ func sampleValue(a schema.Attr) string {
 	if a.Name == "trusted_proxies" {
 		return `["10.0.0.0/8"]`
 	}
+	// A version constraint, which "a" is not; one every release satisfies.
+	if a.Name == "required_version" {
+		return `">= 0"`
+	}
 	switch a.Type {
 	case schema.TypeNumber:
 		// Distinct per attribute, because some numbers may not be equal to

@@ -156,8 +156,12 @@ type ServiceConfig struct {
 	// auth both key on the client address this resolves; with none listed,
 	// the client is the connection's own address.
 	TrustedProxies []string
-	RateLimit      *RateLimitConfig
-	Workflow       *WorkflowConfig
+	// RequiredVersion is the Mycel versions this configuration needs
+	// (">= 3.18, < 4"). It is enforced before the parse, in Parse and
+	// ParseSources; it is kept here for what reports the configuration.
+	RequiredVersion string
+	RateLimit       *RateLimitConfig
+	Workflow        *WorkflowConfig
 }
 
 // WorkflowConfig holds workflow persistence configuration.
@@ -470,6 +474,18 @@ func isPluginManifest(path string) bool {
 func (p *HCLParser) Parse(ctx context.Context, configDir string) (*Configuration, error) {
 	config := NewConfiguration()
 
+	// The binary this configuration asks for, before anything else: a
+	// configuration written for a newer release would otherwise fail on the
+	// first attribute that release added, with an error that does not say
+	// the binary is the problem.
+	paths, err := mycelFilesIn(configDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkRequiredVersionSources(paths, os.ReadFile); err != nil {
+		return nil, err
+	}
+
 	// The constants first, out of every file, before anything that might use
 	// one is evaluated. A file may refer to a constant another file declares,
 	// and nothing else in Mycel depends on the order files are walked in.
@@ -479,7 +495,7 @@ func (p *HCLParser) Parse(ctx context.Context, configDir string) (*Configuration
 	config.Constants = p.constants.Go
 
 	// Walk directory and find all .mycel files
-	err := filepath.Walk(configDir, func(path string, info os.FileInfo, err error) error {
+	err = filepath.Walk(configDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -778,6 +794,14 @@ func mergeServiceConfig(base, overlay *ServiceConfig) *ServiceConfig {
 	if overlay.TrustedProxies != nil {
 		merged.TrustedProxies = overlay.TrustedProxies
 	}
+	// Every file's requirement holds, so the merged one is all of them.
+	if overlay.RequiredVersion != "" && overlay.RequiredVersion != merged.RequiredVersion {
+		if merged.RequiredVersion == "" {
+			merged.RequiredVersion = overlay.RequiredVersion
+		} else {
+			merged.RequiredVersion += ", " + overlay.RequiredVersion
+		}
+	}
 	if overlay.RateLimit != nil {
 		merged.RateLimit = overlay.RateLimit
 	}
@@ -795,6 +819,7 @@ func parseServiceBlock(block *hcl.Block, ctx *hcl.EvalContext) (*ServiceConfig, 
 			{Name: "version"},
 			{Name: "admin_port"},
 			{Name: "trusted_proxies"},
+			{Name: "required_version"},
 		},
 		Blocks: []hcl.BlockHeaderSchema{
 			{Type: "rate_limit"},
@@ -853,6 +878,14 @@ func parseServiceBlock(block *hcl.Block, ctx *hcl.EvalContext) (*ServiceConfig, 
 			return nil, fmt.Errorf("service %w", err)
 		}
 		svc.TrustedProxies = proxies
+	}
+
+	if attr, ok := content.Attributes["required_version"]; ok {
+		rv, err := parseRequiredVersion(attr.Expr, fmt.Sprintf("%s:%d", attr.Range.Filename, attr.Range.Start.Line))
+		if err != nil {
+			return nil, err
+		}
+		svc.RequiredVersion = rv.constraint
 	}
 
 	// Parse nested blocks

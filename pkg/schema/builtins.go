@@ -797,6 +797,7 @@ func ServiceSchema() Block {
 			{Name: "version", Doc: "Service version", Type: TypeString},
 			{Name: "admin_port", Doc: "Admin server port (health, metrics, debug)", Type: TypeNumber},
 			{Name: "trusted_proxies", Doc: "Proxies (addresses or CIDR ranges) whose X-Forwarded-For is believed when working out the client address", Type: TypeList},
+			{Name: "required_version", Doc: "Mycel versions this configuration needs, such as \">= 3.18, < 4\"; checked before anything else", Type: TypeString},
 		},
 		Children: []Block{
 			{Type: "rate_limit", Doc: "Global rate limiting", Attrs: []Attr{

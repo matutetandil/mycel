@@ -18,6 +18,11 @@ change. Configurations that used to start began to be refused, and settings
 in `auth` that had been parsed and ignored started to act. The version number
 has one job there, which is to make someone read the notes before upgrading.
 
+A configuration can say which of these it needs:
+`service { required_version = ">= 3.19, < 4" }` makes any other release refuse
+it with an error naming both versions. See
+[`required_version`](reference/configuration.md#required_version).
+
 ## The grey area, stated
 
 A fix changes behaviour. That is what a fix is. The rule we apply:

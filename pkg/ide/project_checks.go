@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/matutetandil/mycel/v3/internal/parser"
@@ -42,6 +43,10 @@ var namedBlock = regexp.MustCompile(`\b(connector|flow|type|transform|cache|aspe
 
 // failedFile finds the path a project parse error names.
 var failedFile = regexp.MustCompile(`failed to parse (\S+): `)
+
+// fileLine finds a "path:line" a message names, as service.required_version
+// does: the attribute, not just the file.
+var fileLine = regexp.MustCompile(`(\S+\.mycel):(\d+)\b`)
 
 // projectDiagnostics parses the whole project as the runtime would and runs
 // the runtime's checks over it.
@@ -118,6 +123,15 @@ func (e *Engine) locate(message string, files map[string][]byte) *Diagnostic {
 		if entity := e.index.lookupEntity(m[1], m[2]); entity != nil {
 			diag.File = entity.File
 			diag.Range = entity.Range
+			return diag
+		}
+	}
+
+	if m := fileLine.FindStringSubmatch(message); m != nil {
+		if _, known := files[m[1]]; known {
+			line, _ := strconv.Atoi(m[2])
+			diag.File = m[1]
+			diag.Range = Range{Start: Position{Line: line, Col: 1}, End: Position{Line: line, Col: 1}}
 			return diag
 		}
 	}

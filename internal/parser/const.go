@@ -136,6 +136,22 @@ func constantsIn(paths []string, ctx *hcl.EvalContext) (*Constants, error) {
 
 // readConstants runs the constants pass over a configuration directory.
 func (p *HCLParser) readConstants(configDir string) error {
+	paths, err := mycelFilesIn(configDir)
+	if err != nil {
+		return err
+	}
+	constants, err := constantsIn(paths, p.evalCtx)
+	if err != nil {
+		return err
+	}
+	p.constants = constants
+	p.applyConstants()
+	return nil
+}
+
+// mycelFilesIn lists the configuration files under configDir, sorted, the
+// way the main parse walks them: plugin cache and plugin manifests left out.
+func mycelFilesIn(configDir string) ([]string, error) {
 	var paths []string
 	err := filepath.Walk(configDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -154,17 +170,10 @@ func (p *HCLParser) readConstants(configDir string) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sort.Strings(paths)
-
-	constants, err := constantsIn(paths, p.evalCtx)
-	if err != nil {
-		return err
-	}
-	p.constants = constants
-	p.applyConstants()
-	return nil
+	return paths, nil
 }
 
 // applyConstants puts them where HCL will look: `constants.<name>`.

@@ -25,6 +25,13 @@ func (p *HCLParser) ParseSources(ctx context.Context, files map[string][]byte) (
 	}
 	sort.Strings(paths)
 
+	// The binary the configuration asks for first — see Parse.
+	if err := checkRequiredVersionSources(paths, func(path string) ([]byte, error) {
+		return files[path], nil
+	}); err != nil {
+		return nil, err
+	}
+
 	// The constants first, out of every source, before anything that might
 	// use one is evaluated — see readConstants.
 	constants := newConstants()

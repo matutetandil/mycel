@@ -388,6 +388,8 @@ func init() {
 	// Propagate CLI version to the runtime package so banner, health,
 	// and metrics all report the correct Mycel version.
 	runtime.Version = version
+	// And to the parser, which checks service.required_version against it.
+	parser.RunningVersion = version
 
 	// Add commands
 	rootCmd.AddCommand(initCmd)
