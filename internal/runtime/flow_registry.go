@@ -2443,8 +2443,9 @@ func (h *FlowHandler) handleRead(ctx context.Context, input map[string]interface
 		query.RawSQL = h.Config.To.GetQuery()
 		// Pass all input as filters/params for named parameter substitution
 		for key, val := range input {
-			// Skip internal GraphQL optimization fields
-			if isInternalField(key) {
+			// Skip internal GraphQL optimization fields, and the request's
+			// headers, which are metadata rather than a parameter.
+			if isInternalField(key) || key == "headers" {
 				continue
 			}
 			query.Filters[key] = val
@@ -2459,8 +2460,10 @@ func (h *FlowHandler) handleRead(ctx context.Context, input map[string]interface
 		// For GraphQL, use all input arguments as filters
 		// This supports queries like Query.user(id: 1) -> filters by id
 		for key, val := range input {
-			// Skip special keys that aren't filters
-			if key == "parent_id" || hasPrefix(key, "parent_") || isInternalField(key) {
+			// Skip special keys that aren't filters. The request's headers
+			// reach a GraphQL flow as input.headers (#183) and are not a
+			// column to filter on.
+			if key == "parent_id" || hasPrefix(key, "parent_") || isInternalField(key) || key == "headers" {
 				continue
 			}
 			query.Filters[key] = val
@@ -2468,8 +2471,9 @@ func (h *FlowHandler) handleRead(ctx context.Context, input map[string]interface
 	} else if h.SourceType == "soap" || h.SourceType == "tcp" || h.SourceType == "grpc" {
 		// For SOAP/TCP, the operation name is not a REST path — use all input as filters.
 		// Example: "GetItem" with input {id: 1} → SELECT * FROM items WHERE id = 1
+		// The request's headers (gRPC: metadata) are not a filter.
 		for key, val := range input {
-			if isInternalField(key) {
+			if isInternalField(key) || key == "headers" {
 				continue
 			}
 			query.Filters[key] = val
@@ -4846,9 +4850,14 @@ func (h *FlowHandler) buildCacheKey(input map[string]interface{}) string {
 		// kept a narrow answer from a wide request only by making the key one
 		// nobody could write in an invalidation. The selection is accounted
 		// for by the entry instead (cache.Selection, #146).
+		//
+		// The request's headers are not part of it either. They were, so two
+		// clients sending a different User-Agent never shared an entry, an
+		// invalidation by the flow's name and parameters missed it, and the
+		// caller's Authorization ended up in the key's name in Redis.
 		names := make([]string, 0, len(input))
 		for k := range input {
-			if isInternalField(k) {
+			if isInternalField(k) || k == "headers" {
 				continue
 			}
 			names = append(names, k)

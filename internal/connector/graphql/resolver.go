@@ -303,7 +303,39 @@ func MapArgsToInput(p graphql.ResolveParams) map[string]interface{} {
 		}
 	}
 
+	// The HTTP request's headers, as a REST flow gets them. Written last, so
+	// neither an argument nor a variable named "headers" can stand in for
+	// them.
+	if headers := inboundHeadersFrom(p.Context); headers != nil {
+		input["headers"] = headers
+	}
+
 	return input
+}
+
+type inboundHeadersKey struct{}
+
+// withInboundHeaders carries the request's headers to the resolvers.
+func withInboundHeaders(ctx context.Context, headers map[string]interface{}) context.Context {
+	return context.WithValue(ctx, inboundHeadersKey{}, headers)
+}
+
+// inboundHeadersFrom returns the request's headers, or nil outside an HTTP
+// request (a subscription event, a direct call). Each resolver gets its own
+// copy, so a flow that changes its input cannot change a sibling's.
+func inboundHeadersFrom(ctx context.Context) map[string]interface{} {
+	if ctx == nil {
+		return nil
+	}
+	headers, ok := ctx.Value(inboundHeadersKey{}).(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	out := make(map[string]interface{}, len(headers))
+	for k, v := range headers {
+		out[k] = v
+	}
+	return out
 }
 
 // MapResultToGraphQL converts a flow result to GraphQL-compatible format.

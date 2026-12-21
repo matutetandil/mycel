@@ -103,5 +103,10 @@ func (f *Factory) createClient(cfg *connector.Config, endpoint, soapVersion, nam
 func (f *Factory) createServer(cfg *connector.Config, port int, soapVersion, namespace string) (*Server, error) {
 	server := NewServer(cfg.Name, port, soapVersion, namespace, f.logger)
 	server.environment = cfg.Environment
+	exposeHeaders, err := connector.ExposeHeaders(cfg.Properties["expose_headers"])
+	if err != nil {
+		return nil, fmt.Errorf("soap server %q: %w", cfg.Name, err)
+	}
+	server.exposeHeaders = exposeHeaders
 	return server, nil
 }

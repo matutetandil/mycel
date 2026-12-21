@@ -42,6 +42,47 @@ connector "api" {
 
 The flow's context is cancelled, so its queries stop, and a warning is logged. Set `write_timeout` to what the router in front allows, e.g. `write_timeout = "90s"`. See [Timeouts](rest.md#timeouts) in the REST connector for the details both servers share.
 
+### Request headers
+
+A flow reads the HTTP request's headers as `input.headers`, the way a REST flow
+does: names lowercased, the first value of each. Queries, mutations and entity
+(`_entities`) flows all get them, and every field of one request sees the same
+ones. They never come from the operation: an argument or a variable named
+`headers` cannot stand in for them.
+
+```hcl
+connector "api" {
+  type           = "graphql"
+  driver         = "server"
+  port           = 4000
+  expose_headers = ["user-agent", "cf-ipcountry", "x-request-id"]  # optional
+}
+
+flow "track_event" {
+  from {
+    connector = "api"
+    operation = "Mutation.trackEvent"
+  }
+  args {
+    name = "String!"
+  }
+  transform {
+    name    = "input.name"
+    country = "input.headers['cf-ipcountry'] ?? ''"
+    agent   = "input.headers['user-agent'] ?? ''"
+  }
+  to {
+    connector = "db"
+    target    = "events"
+  }
+}
+```
+
+Without `expose_headers` every header is there, `authorization` and `cookie`
+included; with it, only the ones listed (an empty list: none). Behind a router,
+only the headers the router forwards reach the subgraph — see
+[Federation](../advanced/federation.md).
+
 The server can share its port with `rest` connectors, so a subgraph at `/graphql` and operational REST routes can answer on one address. See [Sharing a port](rest.md#sharing-a-port-with-graphql-or-another-rest-connector) in the REST connector.
 
 ## Client Configuration

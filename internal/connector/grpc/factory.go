@@ -72,6 +72,12 @@ func (f *Factory) createServer(config *connector.Config) (connector.Connector, e
 		serverConfig.TLS = parseTLSConfig(tlsCfg)
 	}
 
+	exposeHeaders, err := connector.ExposeHeaders(config.Properties["expose_headers"])
+	if err != nil {
+		return nil, fmt.Errorf("grpc connector %q: %w", config.Name, err)
+	}
+	serverConfig.ExposeHeaders = exposeHeaders
+
 	// Auth
 	if authCfg, ok := config.Properties["auth"].(map[string]interface{}); ok {
 		auth, err := parseAuthConfig(authCfg)

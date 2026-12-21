@@ -65,6 +65,12 @@ func (f *Factory) createServer(cfg *connector.Config) (*ServerConnector, error) 
 	}
 	config.Timeouts = timeouts
 
+	exposeHeaders, err := connector.ExposeHeaders(cfg.Properties["expose_headers"])
+	if err != nil {
+		return nil, fmt.Errorf("graphql connector %q: %w", cfg.Name, err)
+	}
+	config.ExposeHeaders = exposeHeaders
+
 	// Parse playground path
 	if path := getString(cfg.Properties, "playground_path", ""); path != "" {
 		config.PlaygroundPath = path

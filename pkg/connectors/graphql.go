@@ -21,6 +21,7 @@ func (GraphQLSchema) ConnectorSchema() schema.Block {
 			{Name: "read_timeout", Doc: "Server: how long a request may take to arrive, body included (default 30s, \"0s\" for no limit)", Type: schema.TypeDuration},
 			{Name: "write_timeout", Doc: "Server: how long a request may take to be answered (default 30s, \"0s\" for no limit). Shortly before it, a request still running is answered with a timeout and its flow cancelled", Type: schema.TypeDuration},
 			{Name: "idle_timeout", Doc: "Server: how long a kept-alive connection may wait for its next request (default 60s). Connectors sharing a port must agree on it", Type: schema.TypeDuration},
+			{Name: "expose_headers", Doc: "Server: the request headers a flow reads as input.headers (e.g. [\"user-agent\", \"cf-ipcountry\"]); without it, every header", Type: schema.TypeList},
 		},
 		Children: []schema.Block{
 			{Type: "schema", Doc: "Schema configuration", Attrs: []schema.Attr{

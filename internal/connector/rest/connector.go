@@ -43,6 +43,9 @@ type Connector struct {
 	metrics       *metrics.Registry
 	rateLimiter   *ratelimit.Limiter
 	defaultFormat string // default format for request/response ("json", "xml")
+	// exposeHeaders narrows input.headers to the names listed; nil keeps
+	// every header.
+	exposeHeaders []string
 	environment   string // runtime environment (development, staging, production)
 
 	// timeouts are the server's read, write and idle limits (#154).
@@ -503,11 +506,7 @@ func (c *Connector) buildInput(r *http.Request, paramNames []string) (map[string
 	}
 
 	// Request headers (available as input.headers in transforms/CEL)
-	headers := make(map[string]interface{})
-	for key := range r.Header {
-		headers[strings.ToLower(key)] = r.Header.Get(key)
-	}
-	input["headers"] = headers
+	input["headers"] = connector.InboundHeaders(r.Header, c.exposeHeaders)
 
 	// Body for POST/PUT/PATCH/QUERY/DELETE — auto-detect format from
 	// Content-Type. QUERY (RFC 10008) is a safe read method whose query lives

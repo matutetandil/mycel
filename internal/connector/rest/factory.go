@@ -72,6 +72,12 @@ func (f *Factory) Create(ctx context.Context, cfg *connector.Config) (connector.
 	}
 	conn.SetTimeouts(timeouts)
 
+	exposeHeaders, err := connector.ExposeHeaders(cfg.Properties["expose_headers"])
+	if err != nil {
+		return nil, fmt.Errorf("rest connector %q: %w", cfg.Name, err)
+	}
+	conn.exposeHeaders = exposeHeaders
+
 	// Set default format if configured
 	if format, ok := cfg.Properties["format"].(string); ok && format != "" {
 		conn.defaultFormat = format

@@ -419,6 +419,11 @@ func (c *ServerConnector) handleGraphQL(w http.ResponseWriter, r *http.Request) 
 	// fields overlap and identical ones run once.
 	ctx := WithResolutions(r.Context())
 
+	// The request's headers, for every resolver of this request to put in its
+	// flow's input — never through the arguments, where a client could set
+	// them with a variable.
+	ctx = withInboundHeaders(ctx, connector.InboundHeaders(r.Header, c.config.ExposeHeaders))
+
 	// A value the schema gives a default may be left out of the request.
 	query, variables := c.defaults.apply(request.Query, request.Variables, request.OperationName)
 

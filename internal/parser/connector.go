@@ -44,6 +44,7 @@ func connectorBodySchema() *hcl.BodySchema {
 			// TCP specific
 			{Name: "protocol"},
 			{Name: "max_connections"},
+			{Name: "expose_headers"}, // rest, graphql server
 			{Name: "read_timeout"},
 			{Name: "write_timeout"},
 

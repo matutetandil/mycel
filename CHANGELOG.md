@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`??` on a key read by index raised "no such key" when the key was missing.** `input.headers['cf-ipcountry'] ?? ''` — the only way to read a header with a hyphen — failed on any request without the header instead of taking the default. A path indexed with a string literal is now checked with `in` at each step, as a dotted path already was with `has()`.
+
+- **A flow's default cache key included the request's headers.** A REST flow with `cache {}` and no `key` rendered `input.headers` into the key, so two clients with a different `User-Agent` never shared an entry, an invalidation by the flow's name and parameters missed, and the caller's `Authorization` became part of the key's name in Redis. Headers are now left out, as GraphQL's selection already was. With the headers now reaching GraphQL, gRPC and SOAP flows too, they are also kept out of the filters a read builds from the input.
+
+### Added
+
+- **GraphQL, gRPC and SOAP flows read the request headers as `input.headers`** (#183), the way a REST flow always has: names lowercased, first value. GraphQL passes them to queries, mutations and entity (`_entities`) flows, every field of a request seeing the same ones, and never takes them from the operation — an argument or variable named `headers` cannot stand in for them. gRPC passes the call's metadata; SOAP the HTTP headers, `soapaction` included. The use-cases guide already said headers and metadata reached flows from any source; for GraphQL and gRPC it was not true.
+- **`expose_headers = [...]` on the REST, GraphQL, gRPC and SOAP servers** narrows `input.headers` to the names listed, so a flow does not see `authorization` or cookies unless asked. Without it every header is there, as before; an empty list exposes none.
+
 ## [3.17.0] - 2026-12-21
 
 ### Added
