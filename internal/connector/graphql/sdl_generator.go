@@ -142,6 +142,9 @@ func (g *SDLGenerator) mapFieldTypeToSDL(field *validate.FieldSchema) string {
 	case "id":
 		return "ID"
 	case "array":
+		if field.Items != "" {
+			return "[" + g.mapFieldTypeToSDL(&validate.FieldSchema{Name: field.Name, Type: field.Items}) + "!]"
+		}
 		return "[JSON]"
 	case "object":
 		return "JSON"

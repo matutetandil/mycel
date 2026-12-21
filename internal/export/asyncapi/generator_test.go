@@ -263,3 +263,17 @@ func TestFormatSummary(t *testing.T) {
 		})
 	}
 }
+
+func TestAListFieldDescribesItsElements(t *testing.T) {
+	g := NewGenerator(&parser.Configuration{Types: []*validate.TypeSchema{
+		{Name: "OrderItem", Fields: []validate.FieldSchema{{Name: "sku", Type: "string", Required: true}}},
+	}})
+	items := g.fieldToSchema(&validate.FieldSchema{Name: "items", Type: "array", Items: "OrderItem"})
+	if items.Type != "array" || items.Items == nil || items.Items.Ref != "#/components/schemas/OrderItem" {
+		t.Errorf("list(OrderItem) = %+v (items %+v), want an array of OrderItem", items, items.Items)
+	}
+	tags := g.fieldToSchema(&validate.FieldSchema{Name: "tags", Type: "array", Items: "string"})
+	if tags.Items == nil || tags.Items.Type != "string" {
+		t.Errorf("list(string) items = %+v, want string", tags.Items)
+	}
+}

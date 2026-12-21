@@ -278,6 +278,10 @@ func (g *Generator) fieldToSchema(f *validate.FieldSchema) *Schema {
 	case "array":
 		schema.Type = "array"
 		schema.Items = &Schema{Type: "object"}
+		if f.Items != "" {
+			// list(T): the elements are described by their own type.
+			schema.Items = g.fieldToSchema(&validate.FieldSchema{Name: f.Name, Type: f.Items})
+		}
 	case "object":
 		schema.Type = "object"
 	default:

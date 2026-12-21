@@ -2,8 +2,10 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -193,5 +195,52 @@ func TestBothHalvesOfTheBlockAreEnforced(t *testing.T) {
 	}
 	if err := h.validateResult(context.Background(), badRecord); err == nil {
 		t.Error("the output half let a bad record through")
+	}
+}
+
+func TestAFlowValidatesTheDeclaredTypesInsideItsInput(t *testing.T) {
+	// A field typed by another declared type, or a list of one, refused every
+	// value as an unknown type: validate { input = "order" } rejected each
+	// order that had items.
+	h := validatingHandler(t, &flow.Config{
+		Name:     "place_order",
+		Validate: &flow.ValidateConfig{Input: "order"},
+	})
+	h.Types["item"] = &validate.TypeSchema{Name: "item", Fields: []validate.FieldSchema{
+		{Name: "sku", Type: "string", Required: true},
+	}}
+	h.Types["order"] = &validate.TypeSchema{Name: "order", Fields: []validate.FieldSchema{
+		{Name: "buyer", Type: "customer", Required: true},
+		{Name: "items", Type: "array", Items: "item", Required: true},
+	}}
+
+	good := map[string]interface{}{
+		"buyer": map[string]interface{}{"id": "c-1", "email": "a@b.c"},
+		"items": []interface{}{map[string]interface{}{"sku": "A"}},
+	}
+	if err := h.validateInput(context.Background(), good); err != nil {
+		t.Fatalf("a valid order was refused: %v", err)
+	}
+
+	bad := map[string]interface{}{
+		"buyer": map[string]interface{}{"id": "c-1"},
+		"items": []interface{}{map[string]interface{}{}},
+	}
+	err := h.validateInput(context.Background(), bad)
+	if err == nil {
+		t.Fatal("an order with an invalid buyer and item was accepted")
+	}
+	var verr *ValidationError
+	if !errors.As(err, &verr) {
+		t.Fatalf("error = %T %v, want a ValidationError", err, err)
+	}
+	var fields []string
+	for _, e := range verr.Errors {
+		fields = append(fields, e.Field)
+	}
+	for _, want := range []string{"buyer.email", "items[0].sku"} {
+		if !slices.Contains(fields, want) {
+			t.Errorf("errors name %v, want %s", fields, want)
+		}
 	}
 }

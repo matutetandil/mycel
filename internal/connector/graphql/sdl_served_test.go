@@ -212,3 +212,52 @@ func TestAKeyedTypeNothingResolvesIsPublishedAsAReference(t *testing.T) {
 		}
 	}
 }
+
+func TestAListFieldIsPublishedWithItsElementType(t *testing.T) {
+	b := federatedBuilder(t)
+	if err := b.LoadHCLTypes(map[string]*validate.TypeSchema{
+		"OrderItem": {Name: "OrderItem", Fields: []validate.FieldSchema{
+			{Name: "sku", Type: "string", Required: true},
+		}},
+		"Order": {Name: "Order", Fields: []validate.FieldSchema{
+			{Name: "items", Type: "array", Items: "OrderItem", Required: true},
+			{Name: "tags", Type: "array", Items: "string"},
+			{Name: "codes", Type: "array", Items: "id", Required: true},
+			{Name: "raw", Type: "array"},
+		}},
+	}); err != nil {
+		t.Fatalf("LoadHCLTypes: %v", err)
+	}
+	if err := b.RegisterHandlerWithArgs("Mutation.placeOrder", noop, "Order", []*ArgDef{{Name: "order", Type: "Order"}}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	sdl := serviceSDL(t, b)
+	for _, want := range []string{
+		"type Order {\n  codes: [ID!]!\n  items: [OrderItem!]!\n  raw: [JSON]\n  tags: [String!]\n}",
+		"input OrderInput {\n  codes: [ID!]\n  items: [OrderItemInput!]\n  raw: [JSON]\n  tags: [String!]\n}",
+		"input OrderItemInput {",
+		"type OrderItem {",
+	} {
+		if !strings.Contains(sdl, want) {
+			t.Errorf("missing %q:\n%s", want, sdl)
+		}
+	}
+	if missing := undeclaredTypes(t, sdl); len(missing) > 0 {
+		t.Errorf("undeclared: %v\n%s", missing, sdl)
+	}
+}
+
+func TestAListFieldIsExportedWithItsElementType(t *testing.T) {
+	sdl := ExportSDL([]*validate.TypeSchema{
+		{Name: "OrderItem", Fields: []validate.FieldSchema{{Name: "sku", Type: "string", Required: true}}},
+		{Name: "Order", Fields: []validate.FieldSchema{
+			{Name: "items", Type: "array", Items: "OrderItem", Required: true},
+			{Name: "tags", Type: "array", Items: "string"},
+		}},
+	}, nil)
+	for _, want := range []string{"items: [OrderItem!]!", "tags: [String!]"} {
+		if !strings.Contains(sdl, want) {
+			t.Errorf("missing %q:\n%s", want, sdl)
+		}
+	}
+}

@@ -204,8 +204,14 @@ func (c *HCLConverter) mapHCLType(field *validate.FieldSchema) (graphql.Output, 
 	case "id":
 		return graphql.ID, nil
 	case "array":
-		// For arrays, we need item type info
-		// Default to JSON array if no item type specified
+		// list(T) publishes [T!]; an untyped array stays [JSON].
+		if field.Items != "" {
+			elem, err := c.mapHCLType(&validate.FieldSchema{Name: field.Name, Type: field.Items})
+			if err != nil {
+				return nil, err
+			}
+			return graphql.NewList(graphql.NewNonNull(elem)), nil
+		}
 		return graphql.NewList(JSONScalar), nil
 	case "object":
 		// For nested objects, default to JSON
@@ -344,6 +350,10 @@ func (c *HCLConverter) mapHCLTypeToInput(field *validate.FieldSchema) graphql.In
 	case "id":
 		return graphql.ID
 	case "array":
+		if field.Items != "" {
+			elem := c.mapHCLTypeToInput(&validate.FieldSchema{Name: field.Name, Type: field.Items})
+			return graphql.NewList(graphql.NewNonNull(elem))
+		}
 		return graphql.NewList(JSONScalar)
 	case "object":
 		return JSONScalar
