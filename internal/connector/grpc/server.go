@@ -16,6 +16,7 @@ import (
 	"github.com/jhump/protoreflect/dynamic"
 	"github.com/matutetandil/mycel/v3/internal/connector"
 	"github.com/matutetandil/mycel/v3/internal/flow"
+	"github.com/matutetandil/mycel/v3/internal/ratelimit"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -40,6 +41,10 @@ type ServerConnector struct {
 	serviceDescs   map[string]*desc.ServiceDescriptor
 	messageFactory *dynamic.MessageFactory
 	started        bool
+
+	// rateLimiter is the service-wide limit, set by the runtime when the
+	// service writes a rate_limit block. Nil means unlimited.
+	rateLimiter *ratelimit.Limiter
 }
 
 // NewServerConnector creates a new gRPC server connector.
@@ -285,6 +290,14 @@ func (c *ServerConnector) buildServerOptions() ([]grpc.ServerOption, error) {
 			}
 			opts = append(opts, grpc.Creds(creds))
 		}
+	}
+
+	// Rate limiting runs first: a caller over the limit is refused before
+	// its credentials are checked.
+	if c.rateLimiter != nil {
+		unary, stream := rateLimitInterceptors(c.rateLimiter)
+		opts = append(opts, grpc.ChainUnaryInterceptor(unary), grpc.ChainStreamInterceptor(stream))
+		c.logger.Info("rate limiting enabled", "connector", c.name)
 	}
 
 	// Auth interceptors

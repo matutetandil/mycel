@@ -10,6 +10,7 @@
 - [ ] Enable TLS on gRPC connectors
 - [ ] Configure CORS with specific origins (avoid `*` in production)
 - [ ] Enable rate limiting in the `service` block
+- [ ] Behind a load balancer, ingress or router, list it in `trusted_proxies`; otherwise every client is counted as the proxy
 - [ ] Use PostgreSQL `ssl_mode = "verify-full"` in production
 - [ ] Review the [Security Guide](../guides/security.md) for sanitization defaults
 
@@ -51,6 +52,10 @@
 service {
   name    = "orders-api"
   version = "2.1.0"
+
+  # The load balancer / ingress in front of the service. Without it, every
+  # client has the balancer's address and they all share one budget.
+  trusted_proxies = ["10.0.0.0/8"]
 
   rate_limit {
     requests_per_second = 100

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/time/rate"
+
+	"github.com/matutetandil/mycel/v3/internal/clientip"
 )
 
 // Config holds rate limiting configuration.
@@ -39,6 +41,22 @@ type Config struct {
 
 	// Storage specifies the storage backend: "" (in-memory) or a cache connector name for distributed rate limiting.
 	Storage string
+
+	// ClientIP resolves the caller's address. Nil uses clientip.Default(),
+	// the resolver built from the service's trusted_proxies.
+	ClientIP *clientip.Resolver
+}
+
+// RefuseFunc answers a request the limiter refused. Each protocol answers in
+// its own shape — a GraphQL error body, a SOAP fault — on top of the 429
+// status and Retry-After header the limiter has already set.
+type RefuseFunc func(w http.ResponseWriter, r *http.Request)
+
+// RefuseJSON is the default answer: a JSON body naming the limit.
+func RefuseJSON(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusTooManyRequests)
+	fmt.Fprintf(w, `{"error": "rate limit exceeded", "retry_after": 1}`)
 }
 
 // Limiter implements rate limiting logic.
@@ -82,37 +100,92 @@ func New(config *Config) *Limiter {
 
 // Middleware returns an HTTP middleware that applies rate limiting.
 func (l *Limiter) Middleware(next http.Handler) http.Handler {
+	return l.Handler(next, RefuseJSON)
+}
+
+// Handler applies rate limiting in front of next and answers a refused request
+// with refuse, which writes the status and body; the limiter sets Retry-After
+// (and the X-RateLimit-* headers when enabled) before calling it.
+func (l *Limiter) Handler(next http.Handler, refuse RefuseFunc) http.Handler {
+	if refuse == nil {
+		refuse = RefuseJSON
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !l.config.Enabled {
+		if !l.config.Enabled || l.Excluded(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
 
-		// Check excluded paths
-		for _, path := range l.config.ExcludePaths {
-			if strings.HasPrefix(r.URL.Path, path) {
-				next.ServeHTTP(w, r)
-				return
-			}
-		}
-
-		key := l.extractKey(r)
-		limiter := l.getLimiter(key)
+		allowed, remaining := l.take(l.extractKey(r))
 
 		if l.config.EnableHeaders {
-			l.addHeaders(w, limiter)
+			l.addHeaders(w, remaining)
 		}
 
-		if !limiter.Allow() {
-			w.Header().Set("Content-Type", "application/json")
+		if !allowed {
 			w.Header().Set("Retry-After", "1")
-			w.WriteHeader(http.StatusTooManyRequests)
-			fmt.Fprintf(w, `{"error": "rate limit exceeded", "retry_after": 1}`)
+			refuse(w, r)
 			return
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Enabled reports whether the limiter refuses anything at all.
+func (l *Limiter) Enabled() bool { return l != nil && l.config.Enabled }
+
+// Excluded reports whether path is one the configuration exempts. Paths are
+// matched as prefixes; a gRPC server passes the full method name.
+func (l *Limiter) Excluded(path string) bool {
+	for _, p := range l.config.ExcludePaths {
+		if strings.HasPrefix(path, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowRequest counts one request from a caller the protocol identifies by
+// remoteAddr and header, for servers whose requests are not http.Requests
+// (gRPC, TCP). header may be nil; it is read for the key_extractor's header
+// and for forwarded addresses from a trusted proxy.
+func (l *Limiter) AllowRequest(remoteAddr string, header func(name string) []string) bool {
+	if !l.Enabled() {
+		return true
+	}
+	allowed, _ := l.take(l.keyFor(remoteAddr, header))
+	return allowed
+}
+
+// take counts one request for key, in Redis when the limit is shared between
+// instances and locally otherwise, and says whether it is allowed and how much
+// room is left.
+func (l *Limiter) take(key string) (bool, int) {
+	if l.redisStore != nil {
+		allowed, remaining, err := l.redisStore.Allow(context.Background(), key, l.windowLimit(), time.Second)
+		if err == nil {
+			return allowed, remaining
+		}
+		// Redis down: fall back to counting locally rather than refusing
+		// everyone or letting everyone through.
+	}
+	limiter := l.getLimiter(key)
+	allowed := limiter.Allow()
+	remaining := int(limiter.Tokens())
+	if remaining < 0 {
+		remaining = 0
+	}
+	return allowed, remaining
+}
+
+// windowLimit is how many requests a one-second window allows when counted in
+// Redis.
+func (l *Limiter) windowLimit() int {
+	if l.config.Burst > 0 {
+		return l.config.Burst
+	}
+	return int(l.config.RequestsPerSecond)
 }
 
 // SetRedisStore sets a Redis store for distributed rate limiting.
@@ -126,19 +199,8 @@ func (l *Limiter) Allow(key string) bool {
 	if !l.config.Enabled {
 		return true
 	}
-	if l.redisStore != nil {
-		limit := l.config.Burst
-		if limit == 0 {
-			limit = int(l.config.RequestsPerSecond)
-		}
-		allowed, _, err := l.redisStore.Allow(context.Background(), key, limit, time.Second)
-		if err != nil {
-			// Fall back to local limiter on Redis errors
-			return l.getLimiter(key).Allow()
-		}
-		return allowed
-	}
-	return l.getLimiter(key).Allow()
+	allowed, _ := l.take(key)
+	return allowed
 }
 
 // AllowN checks if n requests with the given key are allowed.
@@ -165,53 +227,53 @@ func (l *Limiter) Close() {
 
 // extractKey extracts the rate limit key from the request.
 func (l *Limiter) extractKey(r *http.Request) string {
+	if strings.HasPrefix(l.config.KeyExtractor, "query:") {
+		if val := r.URL.Query().Get(strings.TrimPrefix(l.config.KeyExtractor, "query:")); val != "" {
+			return val
+		}
+		return l.getIP(r)
+	}
+	return l.keyFor(r.RemoteAddr, func(name string) []string { return r.Header.Values(name) })
+}
+
+// keyFor is the rate limit key of a caller identified by its connection
+// address and a header lookup.
+func (l *Limiter) keyFor(remoteAddr string, header func(name string) []string) string {
+	ip := l.resolver().Resolve(remoteAddr, header)
+	first := func(name string) string {
+		if header == nil {
+			return ""
+		}
+		for _, v := range header(name) {
+			if v != "" {
+				return v
+			}
+		}
+		return ""
+	}
 	switch {
-	case l.config.KeyExtractor == "ip":
-		return l.getIP(r)
-
 	case strings.HasPrefix(l.config.KeyExtractor, "header:"):
-		headerName := strings.TrimPrefix(l.config.KeyExtractor, "header:")
-		if val := r.Header.Get(headerName); val != "" {
+		if val := first(strings.TrimPrefix(l.config.KeyExtractor, "header:")); val != "" {
 			return val
 		}
-		return l.getIP(r)
-
-	case strings.HasPrefix(l.config.KeyExtractor, "query:"):
-		paramName := strings.TrimPrefix(l.config.KeyExtractor, "query:")
-		if val := r.URL.Query().Get(paramName); val != "" {
-			return val
-		}
-		return l.getIP(r)
-
+		return ip
 	case l.config.KeyExtractor == "combined":
-		ip := l.getIP(r)
-		userAgent := r.Header.Get("User-Agent")
-		return fmt.Sprintf("%s:%s", ip, userAgent)
-
+		return fmt.Sprintf("%s:%s", ip, first("User-Agent"))
 	default:
-		return l.getIP(r)
+		return ip
 	}
 }
 
-// getIP extracts the client IP from the request.
+func (l *Limiter) resolver() *clientip.Resolver {
+	if l.config.ClientIP != nil {
+		return l.config.ClientIP
+	}
+	return clientip.Default()
+}
+
+// getIP is the client address of an HTTP request.
 func (l *Limiter) getIP(r *http.Request) string {
-	// Check X-Forwarded-For
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
-	}
-
-	// Check X-Real-IP
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return xri
-	}
-
-	// Fall back to RemoteAddr
-	ip := r.RemoteAddr
-	if idx := strings.LastIndex(ip, ":"); idx != -1 {
-		ip = ip[:idx]
-	}
-	return ip
+	return l.resolver().FromRequest(r)
 }
 
 // getLimiter gets or creates a rate limiter for the key.
@@ -246,9 +308,9 @@ func (l *Limiter) getLimiter(key string) *rate.Limiter {
 }
 
 // addHeaders adds rate limit headers to the response.
-func (l *Limiter) addHeaders(w http.ResponseWriter, limiter *rate.Limiter) {
+func (l *Limiter) addHeaders(w http.ResponseWriter, remaining int) {
 	w.Header().Set("X-RateLimit-Limit", fmt.Sprintf("%d", l.config.Burst))
-	w.Header().Set("X-RateLimit-Remaining", fmt.Sprintf("%d", int(limiter.Tokens())))
+	w.Header().Set("X-RateLimit-Remaining", fmt.Sprintf("%d", remaining))
 	w.Header().Set("X-RateLimit-Reset", fmt.Sprintf("%d", time.Now().Add(time.Second).Unix()))
 }
 
@@ -338,11 +400,7 @@ func (el *EndpointLimiter) Close() {
 // Returns true if the request is allowed, false if rate limited.
 // This method is useful for programmatic rate limiting outside of HTTP middleware.
 func (l *Limiter) AllowKey(key string) bool {
-	if !l.config.Enabled {
-		return true
-	}
-	limiter := l.getLimiter(key)
-	return limiter.Allow()
+	return l.Allow(key)
 }
 
 // AllowKeyN checks if n requests with the given key are allowed.

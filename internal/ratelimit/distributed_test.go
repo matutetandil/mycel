@@ -12,7 +12,18 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/matutetandil/mycel/v3/internal/clientip"
 )
+
+func trusting(t *testing.T, cidrs ...string) *clientip.Resolver {
+	t.Helper()
+	r, err := clientip.New(cidrs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
 
 // Rate limiting across more than one process.
 //
@@ -312,21 +323,41 @@ func TestWhoIsBeingCounted(t *testing.T) {
 			func(r *http.Request) { r.RemoteAddr = "203.0.113.10:54321" },
 			"203.0.113.10",
 		},
-		"the client behind a proxy": {
-			&Config{KeyExtractor: "ip"},
+		"the client behind a trusted proxy": {
+			&Config{KeyExtractor: "ip", ClientIP: trusting(t, "10.0.0.0/8")},
 			func(r *http.Request) {
 				r.RemoteAddr = "10.0.0.1:54321"
 				r.Header.Set("X-Forwarded-For", "203.0.113.10, 10.0.0.1")
 			},
 			"203.0.113.10",
 		},
-		"the address a proxy names directly": {
-			&Config{KeyExtractor: "ip"},
+		"the address a trusted proxy names directly": {
+			&Config{KeyExtractor: "ip", ClientIP: trusting(t, "10.0.0.0/8")},
 			func(r *http.Request) {
 				r.RemoteAddr = "10.0.0.1:54321"
 				r.Header.Set("X-Real-IP", "203.0.113.11")
 			},
 			"203.0.113.11",
+		},
+		// A client that reaches the service directly writes its own
+		// X-Forwarded-For; reading it, a new value on every request is a new
+		// caller every time and the limit never applies.
+		"a forwarded address from a sender that is not a trusted proxy": {
+			&Config{KeyExtractor: "ip"},
+			func(r *http.Request) {
+				r.RemoteAddr = "203.0.113.10:54321"
+				r.Header.Set("X-Forwarded-For", "198.51.100.99")
+				r.Header.Set("X-Real-IP", "198.51.100.98")
+			},
+			"203.0.113.10",
+		},
+		"the address the proxy saw, not the one the client wrote": {
+			&Config{KeyExtractor: "ip", ClientIP: trusting(t, "10.0.0.0/8")},
+			func(r *http.Request) {
+				r.RemoteAddr = "10.0.0.1:54321"
+				r.Header.Set("X-Forwarded-For", "198.51.100.99, 203.0.113.10")
+			},
+			"203.0.113.10",
 		},
 		"an api key": {
 			&Config{KeyExtractor: "header:X-API-Key"},

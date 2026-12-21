@@ -11,6 +11,7 @@ import (
 
 	"github.com/matutetandil/mycel/v3/internal/connector"
 	"github.com/matutetandil/mycel/v3/internal/flow"
+	"github.com/matutetandil/mycel/v3/internal/ratelimit"
 )
 
 // HandlerFunc is the function signature for message handlers.
@@ -41,9 +42,15 @@ type ServerConnector struct {
 	tlsConfig *tls.Config
 
 	// Connection tracking
-	connMu  sync.RWMutex
-	conns   map[net.Conn]struct{}
-	running bool
+	connMu sync.RWMutex
+	conns  map[net.Conn]struct{}
+
+	// rateLimiter is the service-wide limit, set by the runtime when the
+	// service writes a rate_limit block. It counts connections as they are
+	// accepted: TCP carries no forwarded address, so the caller is the
+	// connection's peer. Nil means unlimited.
+	rateLimiter *ratelimit.Limiter
+	running     bool
 
 	// Shutdown coordination
 	ctx    context.Context
@@ -239,6 +246,13 @@ func (s *ServerConnector) Start(ctx context.Context) error {
 	return nil
 }
 
+// SetRateLimiter sets the service-wide rate limiter (runtime.RateLimitRegistrar).
+func (s *ServerConnector) SetRateLimiter(rl *ratelimit.Limiter) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rateLimiter = rl
+}
+
 // acceptLoop accepts incoming connections.
 func (s *ServerConnector) acceptLoop() {
 	for {
@@ -264,6 +278,15 @@ func (s *ServerConnector) acceptLoop() {
 				"current", count,
 				"max", s.maxConns,
 			)
+			conn.Close()
+			continue
+		}
+
+		s.mu.RLock()
+		limiter := s.rateLimiter
+		s.mu.RUnlock()
+		if limiter != nil && !limiter.AllowRequest(conn.RemoteAddr().String(), nil) {
+			s.logger.Warn("rate limit exceeded, rejecting connection", "remote", conn.RemoteAddr().String())
 			conn.Close()
 			continue
 		}
