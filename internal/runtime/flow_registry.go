@@ -4532,6 +4532,21 @@ func (h *FlowHandler) resolveValidatorRefs(schema *validate.TypeSchema) {
 	// calls this first, so the lock also orders the reads that follow.
 	validatorRefsMu.Lock()
 	defer validatorRefsMu.Unlock()
+	h.resolveValidatorRefsLocked(schema, map[*validate.TypeSchema]bool{})
+}
+
+// resolveValidatorRefsLocked resolves the references of a type and of every
+// declared type its fields name, directly or as list elements: validation
+// checks those too.
+func (h *FlowHandler) resolveValidatorRefsLocked(schema *validate.TypeSchema, seen map[*validate.TypeSchema]bool) {
+	if schema == nil || seen[schema] {
+		return
+	}
+	seen[schema] = true
+	for _, field := range schema.Fields {
+		h.resolveValidatorRefsLocked(h.Types[field.Type], seen)
+		h.resolveValidatorRefsLocked(h.Types[field.Items], seen)
+	}
 	for i := range schema.Fields {
 		field := &schema.Fields[i]
 		if field.ValidatorRef == "" {
@@ -5093,7 +5108,7 @@ func (h *FlowHandler) ensureValidator() {
 	h.transformerMu.Lock()
 	defer h.transformerMu.Unlock()
 	if h.Validator == nil {
-		h.Validator = validate.NewTypeValidator(validate.NewConstraintRegistry())
+		h.Validator = validate.NewTypeValidator(validate.NewConstraintRegistry()).WithTypes(h.Types)
 	}
 }
 

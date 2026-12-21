@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -36,11 +37,41 @@ func converterWith(t *testing.T, schemas ...*validate.TypeSchema) *HCLConverter 
 	return c
 }
 
+// servedSDL is the schema a federated service publishes when each of the
+// given types is returned by a query field, and taken by a mutation as its
+// generated input: the text a router composes, not a rendering of the
+// declarations.
+func servedSDL(t *testing.T, schemas ...*validate.TypeSchema) string {
+	t.Helper()
+	b := NewSchemaBuilder()
+	b.EnableFederation(2)
+	byName := make(map[string]*validate.TypeSchema, len(schemas))
+	for _, s := range schemas {
+		byName[s.Name] = s
+	}
+	if err := b.LoadHCLTypes(byName); err != nil {
+		t.Fatalf("LoadHCLTypes: %v", err)
+	}
+	handler := func(context.Context, map[string]interface{}) (interface{}, error) { return nil, nil }
+	for _, s := range schemas {
+		if err := b.RegisterHandlerWithArgs("Query.get"+s.Name, handler, s.Name, nil); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		if err := b.RegisterHandlerWithArgs("Mutation.save"+s.Name, handler, s.Name, []*ArgDef{{Name: "input", Type: s.Name}}); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+	}
+	if _, err := b.Build(); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	return b.federation.GetSDL()
+}
+
 func TestWhatAFieldBecomesInTheSchema(t *testing.T) {
 	// The mapping a client depends on. A number is Float unless something says
 	// it counts in whole units — a quantity typed as Float is one a client
 	// renders as 3.0.
-	c := converterWith(t, typeSchema("Order",
+	sdl := servedSDL(t, typeSchema("Order",
 		field("id", "id", true),
 		field("reference", "string", true),
 		field("total", "number", true),
@@ -52,8 +83,6 @@ func TestWhatAFieldBecomesInTheSchema(t *testing.T) {
 		field("website", "string", false, &validate.FormatConstraint{Format: "url"}),
 		field("placed_at", "string", false, &validate.FormatConstraint{Format: "datetime"}),
 	))
-
-	sdl := c.GenerateSDL()
 
 	for _, want := range []string{
 		"id: ID!",
@@ -74,12 +103,10 @@ func TestWhatAFieldBecomesInTheSchema(t *testing.T) {
 func TestARequiredFieldIsRequiredInTheSchema(t *testing.T) {
 	// The exclamation mark is the contract: without it a client accepts null
 	// where the service promised a value, and finds out at render time.
-	c := converterWith(t, typeSchema("Order",
+	sdl := servedSDL(t, typeSchema("Order",
 		field("id", "id", true),
 		field("note", "string", false),
 	))
-
-	sdl := c.GenerateSDL()
 	if !strings.Contains(sdl, "id: ID!") {
 		t.Errorf("a required field is optional in the schema:\n%s", sdl)
 	}
@@ -106,7 +133,12 @@ func TestAFieldWithAFixedSetOfValuesBecomesAnEnum(t *testing.T) {
 	// GraphQL enum values are written in capitals by convention, and every
 	// client generator assumes it — emitting them as declared would produce a
 	// schema that reads as valid and that no generated client can use.
-	sdl := c.GenerateSDL()
+	sdl := servedSDL(t, typeSchema("Order",
+		field("id", "id", true),
+		field("status", "string", true, &validate.EnumConstraint{
+			Values: []string{"pending", "paid", "shipped"},
+		}),
+	))
 	for _, want := range []string{"enum StatusEnum", "PENDING", "PAID", "SHIPPED", "status: StatusEnum!"} {
 		if !strings.Contains(sdl, want) {
 			t.Errorf("the schema does not carry %q:\n%s", want, sdl)
@@ -133,12 +165,10 @@ func TestATypeCanBeLookedUpByName(t *testing.T) {
 func TestOneTypeCanReferToAnother(t *testing.T) {
 	// An order has a customer, and the schema has to say which type that is
 	// rather than falling back to JSON.
-	c := converterWith(t,
+	sdl := servedSDL(t,
 		typeSchema("Customer", field("id", "id", true), field("name", "string", true)),
 		typeSchema("Order", field("id", "id", true), field("customer", "Customer", true)),
 	)
-
-	sdl := c.GenerateSDL()
 	if !strings.Contains(sdl, "customer: Customer!") {
 		t.Errorf("a field referring to another type lost it:\n%s", sdl)
 	}
@@ -147,12 +177,10 @@ func TestOneTypeCanReferToAnother(t *testing.T) {
 func TestAFieldOfATypeNobodyDeclaredFallsBackToSomethingUsable(t *testing.T) {
 	// Rather than emitting a schema naming a type that does not exist, which
 	// no client can build against at all.
-	c := converterWith(t, typeSchema("Order",
+	sdl := servedSDL(t, typeSchema("Order",
 		field("id", "id", true),
 		field("extras", "SomethingNobodyDeclared", false),
 	))
-
-	sdl := c.GenerateSDL()
 	if strings.Contains(sdl, "SomethingNobodyDeclared") {
 		t.Errorf("the schema names a type that does not exist:\n%s", sdl)
 	}

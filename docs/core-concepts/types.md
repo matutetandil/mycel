@@ -67,9 +67,33 @@ validate {
 |------|-------------|
 | `string` | Text value |
 | `number` | Numeric value (integer or float) |
-| `boolean` | `true` or `false` |
-| `object` | Nested map |
-| `array` | List of values |
+| `boolean` (or `bool`) | `true` or `false` |
+| `id` | An identifier, a string or a number (GraphQL `ID`) |
+| `object` | Nested map, unchecked (GraphQL `JSON`) |
+| `array` (or `list`) | List of values, unchecked (GraphQL `[JSON]`) |
+| `list(T)` | List whose elements are of type `T`, a base type or a declared type |
+| A declared type's name | A map checked against that type |
+
+## Nested Types and Typed Lists
+
+A field can be typed by another declared type, written bare, and a list can say what its elements are with `list(T)`:
+
+```hcl
+type "OrderItem" {
+  sku = string({ required = true })
+  qty = number({ min = 1 })
+}
+
+type "Order" {
+  customer = Customer                              # a map checked against Customer
+  items    = list(OrderItem)                       # each element checked against OrderItem
+  tags     = list(string, { required = false })    # constraints go after the element type
+}
+```
+
+Validation checks what these hold against their type and names an error by its path, `customer.email` or `items[2].sku`. A typed list's elements cannot be null. In a GraphQL schema `items` is published as `[OrderItem!]!` (and `[OrderItemInput!]` in the generated input), `tags` as `[String!]`. A list of lists is not supported: declare a type for the inner element.
+
+Before 3.17.0 a field typed by another declared type was refused by validation as an unknown type, whatever it held.
 
 ## Constraints
 
@@ -83,7 +107,7 @@ validate {
 | `max_length` | int | Maximum string length |
 | `pattern` | string | Regular expression the value must match |
 | `enum` | list | Value must be one of these strings |
-| `validate` | string | Reference to a custom validator |
+| `validator` | string | Reference to a custom validator |
 
 ### Number Constraints
 
@@ -279,8 +303,22 @@ type "Product" {
 |-----------|-------------------|-------------|
 | `_key = "id"` | `@key(fields: "id")` | Marks type as a federation entity |
 | `_shareable = true` | `@shareable` | Multiple subgraphs can resolve this type |
+| `_inaccessible = true` | `@inaccessible` | Hidden from the composed graph |
 | `_description = "..."` | Type description | Appears in schema docs |
-| `_implements = ["Node"]` | Implements interface | Interface implementations |
+| `_implements = ["Node"]` | — | No effect: HCL declares no interfaces, so `mycel validate` and startup warn about it |
+
+## Generated GraphQL Inputs
+
+Every type also gives a GraphQL input, `<Name>Input`, used when a mutation takes the type as an argument. Its fields are all optional by default, so an update can send only what changed. `_input_required = true` makes the input keep the type's required fields non-null (fields marked `external` stay optional, since another subgraph owns them):
+
+```hcl
+type "Cart" {
+  _input_required = true
+
+  sku  = string                          # input CartInput { sku: String!
+  note = string({ required = false })    #                   note: String }
+}
+```
 
 Field-level federation directives:
 

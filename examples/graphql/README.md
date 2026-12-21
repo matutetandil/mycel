@@ -189,6 +189,7 @@ flow "create_user" {
 | `number` | `Int` when `min`/`max` is a whole number, `Float` otherwise |
 | `boolean` | `Boolean` |
 | `array` | `[JSON]` |
+| `list(T)` (`items = list(OrderItem)`, `tags = list(string)`) | `[T!]` (`[OrderItem!]!`, `[String!]!`) |
 | `object` | `JSON` |
 | a declared type (`address = Address`) | that type |
 | `string({ format = "email" })` (also `url`, `uuid`, `date`, `datetime`) | `Email`, `URL`, `UUID`, `Date`, `DateTime` |

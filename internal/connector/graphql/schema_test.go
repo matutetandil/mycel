@@ -563,10 +563,7 @@ func TestHCLConverter(t *testing.T) {
 			},
 		}
 
-		converter := NewHCLConverter()
-		converter.ConvertTypeSchema(schema)
-
-		sdl := converter.GenerateSDL()
+		sdl := servedSDL(t, schema)
 
 		// Check SDL contains expected definitions
 		if !strings.Contains(sdl, "type Product") {

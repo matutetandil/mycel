@@ -271,7 +271,7 @@ Earlier versions read only the Query and Mutation types out of the SDL: a declar
 
 - **Auto-schema**: Types defined in HCL become GraphQL types automatically
 - **GraphiQL IDE**: Built-in when `playground = true`
-- **Federation v2**: Always exposes `_service { sdl }` — no config needed. In HCL-first mode the published SDL is the same text on every start (types, inputs and fields in name order), declares every enum and scalar its fields use, and leaves out a root type with no fields (a service that only serves mutations publishes no `Query`)
+- **Federation v2**: Always exposes `_service { sdl }` — no config needed. The published SDL is printed from what the service serves: the same text on every start (types, inputs and fields in name order), every enum and scalar its fields use, each entity with the fields and directives its type declares (see [Federation](../advanced/federation.md)), and no root type without fields (a service that only serves mutations publishes no `Query`). With a schema file, the file is published as written, followed by what HCL flows serve beyond it: root fields it does not declare (as `extend type Query { … }` when the file has that root) and the types only they use
 - **Subscriptions**: Flow-triggered via `Subscription.name` in `to` blocks
 - **Query Optimization**: Automatic field selection and step skipping. Skipping applies to a field returning an object, whose requested names are the transform's mapping names; a list field is asked for its element's fields, so every step runs
 - **Concurrent resolution**: the fields of one query are resolved together rather than one after another, and two fields asking for the same thing run once

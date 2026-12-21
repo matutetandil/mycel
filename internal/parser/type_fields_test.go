@@ -105,3 +105,63 @@ type "user" {
 		t.Fatalf("types = %v", types)
 	}
 }
+
+func TestAListFieldNamesTheTypeOfItsElements(t *testing.T) {
+	types, err := parseTypesIn(t, `
+type "OrderItem" {
+  sku = string
+}
+
+type "Order" {
+  items = list(OrderItem)
+  tags  = list(string, { required = false })
+  codes = list("id")
+  flags = list(bool)
+  plain = list
+  ok    = bool
+}
+`)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	var order *validate.TypeSchema
+	for _, ts := range types {
+		if ts.Name == "Order" {
+			order = ts
+		}
+	}
+	got := map[string]validate.FieldSchema{}
+	for _, f := range order.Fields {
+		got[f.Name] = f
+	}
+	for name, want := range map[string]struct {
+		typ, items string
+		required   bool
+	}{
+		"items": {"array", "OrderItem", true},
+		"tags":  {"array", "string", false},
+		"codes": {"array", "id", true},
+		"flags": {"array", "boolean", true},
+		"plain": {"array", "", true},
+		"ok":    {"boolean", "", true},
+	} {
+		f := got[name]
+		if f.Type != want.typ || f.Items != want.items || f.Required != want.required {
+			t.Errorf("%s = {Type:%q Items:%q Required:%v}, want %+v", name, f.Type, f.Items, f.Required, want)
+		}
+	}
+}
+
+func TestAListWithoutAnElementTypeIsRefused(t *testing.T) {
+	for _, body := range []string{
+		`items = list()`,
+		`items = list({ required = false })`,
+		`items = list(list(string))`,
+	} {
+		if _, err := parseTypesIn(t, "type \"Order\" {\n  "+body+"\n}\n"); err == nil {
+			t.Errorf("%s was accepted", body)
+		} else if !strings.Contains(err.Error(), "list") {
+			t.Errorf("%s: the error does not say what is wrong with the list: %v", body, err)
+		}
+	}
+}

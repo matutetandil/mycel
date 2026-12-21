@@ -67,6 +67,40 @@ func (g *SDLGenerator) GenerateFromTypeSchemas(schemas map[string]*validate.Type
 	}
 	sort.Strings(typeNames)
 
+	// The enums the fields name: a field with an enum constraint is typed by
+	// one, and the schema has to declare it.
+	enumValues := map[string][]string{}
+	for _, name := range typeNames {
+		for _, field := range schemas[name].Fields {
+			for _, constraint := range field.Constraints {
+				if ec, ok := constraint.(*validate.EnumConstraint); ok {
+					enumName := toPascalCase(field.Name) + "Enum"
+					if _, seen := enumValues[enumName]; seen {
+						continue
+					}
+					var values []string
+					for _, v := range ec.Values {
+						values = append(values, toEnumValue(v))
+					}
+					sort.Strings(values)
+					enumValues[enumName] = values
+				}
+			}
+		}
+	}
+	enumNames := make([]string, 0, len(enumValues))
+	for name := range enumValues {
+		enumNames = append(enumNames, name)
+	}
+	sort.Strings(enumNames)
+	for _, name := range enumNames {
+		sb.WriteString("enum " + name + " {\n")
+		for _, v := range enumValues[name] {
+			sb.WriteString("  " + v + "\n")
+		}
+		sb.WriteString("}\n\n")
+	}
+
 	// Generate type and input for each schema
 	for _, name := range typeNames {
 		schema := schemas[name]
@@ -83,10 +117,12 @@ func (g *SDLGenerator) GenerateFromTypeSchemas(schemas map[string]*validate.Type
 		sb.WriteString("}\n\n")
 
 		// Generate input type
+		// The same input the server serves: optional fields, unless the
+		// type keeps its required ones with _input_required.
 		sb.WriteString(fmt.Sprintf("input %sInput {\n", name))
 		for _, field := range schema.Fields {
-			gqlType := g.mapFieldTypeToSDL(&field)
-			if field.Required {
+			gqlType := inputTypeSDL(g.mapFieldTypeToSDL(&field), &field, schemas)
+			if schema.InputRequired && field.Required && !field.External {
 				gqlType += "!"
 			}
 			sb.WriteString(fmt.Sprintf("  %s: %s\n", field.Name, gqlType))
@@ -95,6 +131,21 @@ func (g *SDLGenerator) GenerateFromTypeSchemas(schemas map[string]*validate.Type
 	}
 
 	return sb.String()
+}
+
+// inputTypeSDL is a field's type inside an input: a declared type, or a list
+// of one, names that type's input. An input field cannot have an object
+// type, and the exported input named the object.
+func inputTypeSDL(output string, field *validate.FieldSchema, schemas map[string]*validate.TypeSchema) string {
+	if _, ok := schemas[field.Type]; ok {
+		return field.Type + "Input"
+	}
+	if field.Type == "array" {
+		if _, ok := schemas[field.Items]; ok {
+			return "[" + field.Items + "Input!]"
+		}
+	}
+	return output
 }
 
 // mapFieldTypeToSDL maps a FieldSchema type to SDL.
@@ -142,6 +193,9 @@ func (g *SDLGenerator) mapFieldTypeToSDL(field *validate.FieldSchema) string {
 	case "id":
 		return "ID"
 	case "array":
+		if field.Items != "" {
+			return "[" + g.mapFieldTypeToSDL(&validate.FieldSchema{Name: field.Name, Type: field.Items}) + "!]"
+		}
 		return "[JSON]"
 	case "object":
 		return "JSON"

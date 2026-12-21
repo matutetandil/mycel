@@ -5,6 +5,7 @@ package validate
 import (
 	"context"
 	"fmt"
+	"reflect"
 )
 
 // Validator validates data against a type schema.
@@ -35,6 +36,12 @@ type TypeSchema struct {
 	// Hides the type from the composed supergraph schema.
 	Inaccessible bool
 
+	// InputRequired makes the GraphQL input generated from this type
+	// (<Name>Input) keep the type's required fields non-null. Without it
+	// every input field is optional, so an update can send only what
+	// changed.
+	InputRequired bool
+
 	// InterfaceNames lists the interfaces this type implements.
 	InterfaceNames []string
 
@@ -47,8 +54,13 @@ type FieldSchema struct {
 	// Name is the field name.
 	Name string
 
-	// Type is the field type (string, number, boolean, array, object).
+	// Type is the field type (string, number, boolean, array, object), or
+	// the name of a declared type.
 	Type string
+
+	// Items is the element type of a list field written list(T): a base
+	// type or a declared type. Empty for an untyped array.
+	Items string
 
 	// Required indicates if the field is required.
 	Required bool
@@ -180,6 +192,7 @@ func (r *ConstraintRegistry) Create(constraintType string, params map[string]int
 // TypeValidator implements Validator using type schemas.
 type TypeValidator struct {
 	registry *ConstraintRegistry
+	types    map[string]*TypeSchema
 }
 
 // NewTypeValidator creates a new type validator.
@@ -187,16 +200,32 @@ func NewTypeValidator(registry *ConstraintRegistry) *TypeValidator {
 	return &TypeValidator{registry: registry}
 }
 
+// WithTypes gives the validator the declared types a field can name, so a
+// field typed `consent = Consent`, or a list(OrderItem), is checked against
+// that type. Without them such a field was refused as an unknown type
+// whatever it held.
+func (v *TypeValidator) WithTypes(types map[string]*TypeSchema) *TypeValidator {
+	v.types = types
+	return v
+}
+
 // Validate validates data against the given schema.
 func (v *TypeValidator) Validate(ctx context.Context, data map[string]interface{}, schema *TypeSchema) *Result {
 	result := NewResult()
+	v.validateFields(data, schema, "", result)
+	return result
+}
 
+// validateFields checks a map against a type's fields, naming each error by
+// its path from the top ("consent.marketing", "items[2].sku").
+func (v *TypeValidator) validateFields(data map[string]interface{}, schema *TypeSchema, prefix string, result *Result) {
 	for _, field := range schema.Fields {
+		path := prefix + field.Name
 		value, exists := data[field.Name]
 
 		// Check required
 		if field.Required && !exists {
-			result.AddError(field.Name, "field is required", "required")
+			result.AddError(path, "field is required", "required")
 			continue
 		}
 
@@ -206,20 +235,64 @@ func (v *TypeValidator) Validate(ctx context.Context, data map[string]interface{
 		}
 
 		// Validate type
-		if err := v.validateType(value, field.Type); err != nil {
-			result.AddError(field.Name, err.Error(), "type_mismatch")
+		if !v.validateValue(value, field.Type, field.Items, path, result) {
 			continue
 		}
 
 		// Validate constraints
 		for _, constraint := range field.Constraints {
 			if err := constraint.Validate(value); err != nil {
-				result.AddError(field.Name, err.Error(), constraint.Name())
+				result.AddError(path, err.Error(), constraint.Name())
 			}
 		}
 	}
+}
 
-	return result
+// validateValue checks one value against a base type or a declared type,
+// and a list's elements against its element type. It reports whether the
+// value had the right shape, so constraints are only applied to one that
+// did.
+func (v *TypeValidator) validateValue(value interface{}, typeName, items, path string, result *Result) bool {
+	if value == nil {
+		return true // nil values are handled by required check
+	}
+	if schema, ok := v.types[typeName]; ok && !isBaseType(typeName) {
+		m, ok := value.(map[string]interface{})
+		if !ok {
+			result.AddError(path, fmt.Sprintf("expected %s, got %T", typeName, value), "type_mismatch")
+			return false
+		}
+		v.validateFields(m, schema, path+".", result)
+		return true
+	}
+	if err := v.validateType(value, typeName); err != nil {
+		result.AddError(path, err.Error(), "type_mismatch")
+		return false
+	}
+	if typeName == "array" && items != "" {
+		elems := reflect.ValueOf(value)
+		for i := 0; i < elems.Len(); i++ {
+			elemPath := fmt.Sprintf("%s[%d]", path, i)
+			elem := elems.Index(i).Interface()
+			if elem == nil {
+				// The elements of a typed list are not nullable: the
+				// schema publishes [T!].
+				result.AddError(elemPath, "element is null", "required")
+				continue
+			}
+			v.validateValue(elem, items, "", elemPath, result)
+		}
+	}
+	return true
+}
+
+// isBaseType reports whether a type name is one validation knows by itself.
+func isBaseType(name string) bool {
+	switch name {
+	case "string", "number", "id", "boolean", "array", "object":
+		return true
+	}
+	return false
 }
 
 // validateType validates that a value matches the expected type.

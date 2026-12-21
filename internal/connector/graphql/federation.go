@@ -88,6 +88,16 @@ func (f *FederationSupport) RegisterEntity(typeName string, keys []EntityKey, re
 	}
 }
 
+// EntityKeys returns the keys an entity was registered with.
+func (f *FederationSupport) EntityKeys(typeName string) []EntityKey {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if e, ok := f.entities[typeName]; ok {
+		return e.Keys
+	}
+	return nil
+}
+
 // SetSDL sets the schema SDL for the _service field.
 func (f *FederationSupport) SetSDL(sdl string) {
 	f.mu.Lock()

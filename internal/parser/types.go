@@ -123,6 +123,9 @@ func parseTypeBlock(block *hcl.Block, ctx *hcl.EvalContext) (*validate.TypeSchem
 	return schema, nil
 }
 
+// typeDirectiveNames are the underscore-prefixed attributes a type block takes.
+var typeDirectiveNames = []string{"_key", "_shareable", "_inaccessible", "_description", "_implements", "_input_required"}
+
 // parseTypeDirective parses a federation directive attribute on a type.
 func parseTypeDirective(schema *validate.TypeSchema, name string, attr *hcl.Attribute, ctx *hcl.EvalContext) error {
 	val, diags := attr.Expr.Value(ctx)
@@ -151,6 +154,9 @@ func parseTypeDirective(schema *validate.TypeSchema, name string, attr *hcl.Attr
 	case "_description":
 		schema.Description = stringOrEmpty(val)
 
+	case "_input_required":
+		schema.InputRequired = boolOrFalse(val)
+
 	case "_implements":
 		// List of interface names
 		if val.Type().IsTupleType() || val.Type().IsListType() {
@@ -161,8 +167,12 @@ func parseTypeDirective(schema *validate.TypeSchema, name string, attr *hcl.Attr
 		} else {
 			schema.InterfaceNames = append(schema.InterfaceNames, stringOrEmpty(val))
 		}
+	default:
+		// An underscore marks a type directive, not a field, so a misspelt
+		// one was neither: it was dropped, and the type behaved as if it
+		// had not been written.
+		return fmt.Errorf("there is no type directive called %q; the ones there are: %s", name, strings.Join(typeDirectiveNames, ", "))
 	}
-
 	return nil
 }
 
@@ -189,8 +199,22 @@ func parseFieldDefinition(name string, attr *hcl.Attribute, ctx *hcl.EvalContext
 		// Function call with constraints: email = string { format = "email" }
 		// This is actually parsed as a function call in HCL
 		field.Type = expr.Name
+		args := expr.Args
+		if expr.Name == "list" {
+			// A typed list: items = list(OrderItem), tags = list(string),
+			// notes = list(string, { required = false }).
+			if len(args) == 0 {
+				return nil, fmt.Errorf("field %q: list() needs the type of its elements, as in list(string) or list(OrderItem)", name)
+			}
+			items, err := listElementType(name, args[0], ctx)
+			if err != nil {
+				return nil, err
+			}
+			field.Items = items
+			args = args[1:]
+		}
 		// Parse arguments as constraints and federation directives
-		if err := parseConstraintsAndDirectives(field, expr.Args, ctx); err != nil {
+		if err := parseConstraintsAndDirectives(field, args, ctx); err != nil {
 			return nil, fmt.Errorf("constraint parse error: %w", err)
 		}
 
@@ -220,7 +244,42 @@ func parseFieldDefinition(name string, attr *hcl.Attribute, ctx *hcl.EvalContext
 		}
 	}
 
+	field.Type = normalizeFieldType(field.Type)
 	return field, nil
+}
+
+// normalizeFieldType maps the short spellings of the base types to the
+// names validation and the schema use: the parser's own error suggests bool
+// and list, and validation refused them as unknown types.
+func normalizeFieldType(t string) string {
+	switch t {
+	case "bool":
+		return "boolean"
+	case "list":
+		return "array"
+	}
+	return t
+}
+
+// listElementType reads the element type of list(T): a base type or a
+// declared type, written bare or quoted.
+func listElementType(field string, expr hclsyntax.Expression, ctx *hcl.EvalContext) (string, error) {
+	var t string
+	switch e := expr.(type) {
+	case *hclsyntax.ScopeTraversalExpr:
+		t = traversalToString(e.Traversal)
+	default:
+		val, diags := e.Value(ctx)
+		if diags.HasErrors() || val.Type() != cty.String {
+			return "", fmt.Errorf("field %q: the first argument of list() is the type of its elements, as in list(string) or list(OrderItem)", field)
+		}
+		t = stringOrEmpty(val)
+	}
+	t = normalizeFieldType(t)
+	if t == "array" {
+		return "", fmt.Errorf("field %q: a list of lists is not supported; declare a type for the inner element", field)
+	}
+	return t, nil
 }
 
 // traversalToString converts an HCL traversal to a string.
@@ -291,6 +350,7 @@ func parseConstraintsAndDirectives(field *validate.FieldSchema, args []hclsyntax
 var constraintNames = []string{
 	"format", "min", "max", "min_length", "max_length", "pattern", "enum",
 	"validator", "required", "description",
+	"external", "requires", "provides", "shareable", "inaccessible", "override",
 }
 
 // describeConstraint explains why a constraint produced nothing: either the
@@ -316,15 +376,11 @@ func parseFieldDirective(field *validate.FieldSchema, key string, value interfac
 		return true
 
 	case "provides":
-		if s, ok := value.(string); ok {
-			field.Provides = s
-		}
+		field.Provides = fieldSetOf(value)
 		return true
 
 	case "requires":
-		if s, ok := value.(string); ok {
-			field.Requires = s
-		}
+		field.Requires = fieldSetOf(value)
 		return true
 
 	case "shareable":
@@ -370,6 +426,25 @@ func parseFieldDirective(field *validate.FieldSchema, key string, value interfac
 	}
 
 	return false
+}
+
+// fieldSetOf reads the fields of a @requires or @provides: a string as
+// GraphQL writes it, "weight size", or a list, ["weight", "size"]. A list was
+// accepted and dropped, so the directive was not published.
+func fieldSetOf(value interface{}) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case []interface{}:
+		parts := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, " ")
+	}
+	return ""
 }
 
 // parseConstraintsFromArgs parses constraints from function arguments (legacy).

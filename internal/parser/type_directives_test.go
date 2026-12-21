@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/matutetandil/mycel/v3/internal/validate"
@@ -140,5 +141,46 @@ func TestAFieldCanBeMovedBetweenSubgraphs(t *testing.T) {
 	}
 	if fields["cost"].Description == "" {
 		t.Error("the field description was dropped")
+	}
+}
+
+func TestRequiresAndProvidesTakeAListOfFields(t *testing.T) {
+	// A list was accepted and dropped: the directive was not published and
+	// nothing said so.
+	schema := typeFrom(t, `
+  _key = "id"
+
+  id       = string
+  shipping = number({ requires = ["weight", "size"] })
+  seller   = string({ provides = ["name"] })`)
+
+	fields := map[string]*validate.FieldSchema{}
+	for i := range schema.Fields {
+		fields[schema.Fields[i].Name] = &schema.Fields[i]
+	}
+	if got := fields["shipping"].Requires; got != "weight size" {
+		t.Errorf("requires = %q, want \"weight size\"", got)
+	}
+	if got := fields["seller"].Provides; got != "name" {
+		t.Errorf("provides = %q, want \"name\"", got)
+	}
+}
+
+func TestATypeCanAskItsInputToKeepItsRequiredFields(t *testing.T) {
+	schema := typeFrom(t, `
+  _input_required = true
+  sku = string`)
+	if !schema.InputRequired {
+		t.Error("_input_required was not read")
+	}
+}
+
+func TestAMisspeltTypeDirectiveIsRefused(t *testing.T) {
+	_, err := parseTypesIn(t, "type \"Cart\" {\n  _input_requierd = true\n  sku = string\n}\n")
+	if err == nil {
+		t.Fatal("a misspelt type directive was accepted and dropped")
+	}
+	if !strings.Contains(err.Error(), "_input_required") {
+		t.Errorf("the error does not list the directives there are: %v", err)
 	}
 }

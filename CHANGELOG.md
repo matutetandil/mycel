@@ -7,9 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`list(T)` declares a list whose elements have a type** (#176). `array` in a `type` block is any list, published to GraphQL as `[JSON]`, so a list of records or of strings needed a schema file. `items = list(OrderItem)`, `tags = list(string)` or `notes = list(string, { required = false })` (constraints after the element type) validates each element against its type, naming an error by its path (`items[2].sku`), refuses a null element, and is published as `[OrderItem!]!` (`[OrderItemInput!]` in the generated input). `mycel export graphql-schema`, `export openapi` and `export asyncapi` describe the elements too.
+
+- **`_input_required = true` on a type keeps its required fields required in the generated GraphQL input** (#176). The `<Type>Input` generated from a type makes every field optional, so that an update can send only what changed, and a mutation that needs a `sku` could not say so without a schema file. With the flag, `args { cart = "Cart!" }` publishes `input CartInput { sku: String! }` (fields marked `external` stay optional), and GraphQL refuses an input without it. Without it, nothing changes. The editor now completes the type directives.
+
 ### Fixed
 
+- **A field typed by another declared type is validated against that type** (#176). `consent = Consent` refused every value as `unknown type: Consent`, so `validate { input = "Event" }` rejected each request carrying a consent. The value is now checked against `Consent`, errors named by path (`consent.marketing`), and custom `validator`s on the nested type's fields apply. `bool` and `list`, which the parser's own error message suggests, are now read as `boolean` and `array`; validation refused them as unknown types.
+
+- **A misspelt type directive is refused.** An underscore-prefixed attribute in a `type` block that is not a directive (`_input_requierd`, `_sharable`) was dropped without a word; it is now an error naming the directives there are.
+
+- **`mycel export graphql-schema` exports the inputs the server serves, and declares its enums.** An exported input made the type's required fields non-null, while the server serves them optional; it now follows the same rule (`_input_required`). A field of another declared type inside an exported input named the object type (`customer: Customer`), which an input cannot hold; it now names its input (`CustomerInput`). And a field with an `enum` constraint named an enum the exported schema never declared.
+
+- **The type reference listed the custom validator constraint as `validate`**; the parser accepts `validator`, and refused the documented spelling.
+
 - **The HCL-first SDL a federated GraphQL server publishes is the same text on every start, and every type it uses is declared** (#178). 3.16.0 put the root fields and their arguments in order, but object types, generated `<Type>Input`s, their fields and the entities were still printed from maps, so the same configuration published a different `_service { sdl }` on each start and a router or schema registry comparing text saw a changed subgraph on every rollout. They are now printed in name order. A service with no queries published an empty `type Query {}`, which is not valid GraphQL; it now leaves `Query` out, as it already did for an empty `Mutation` or `Subscription` (Cosmo composes such a subgraph, the supergraph's `Query` comes from the others). And a field typed by an `enum` constraint or by `format = "email" | "url" | "uuid"` named an enum or scalar (`StatusEnum`, `Email`, …) the published schema never declared; those are now declared, enum values in order.
+
+- **A federated entity is published with the fields and directives its type declares** (#176). The HCL-first SDL printed every entity as `type X @key(fields: "id") { id: ID!  _json: JSON }`: made-up fields, and a key that ignored the type's `_key`. The published SDL is now printed from the schema the service serves: each type with its own fields, its `_key`s, `_shareable`/`_inaccessible`, and the field directives (`external`, `requires`, `provides`, `shareable`, `inaccessible`, `override`), entities included even when no root field returns them. A type with `_key` that nothing in the service resolves is a reference to an entity another subgraph owns, and its key is published with `resolvable: false`, so the gateway does not send that entity's lookups to this service. `_implements` is not published: nothing in HCL declares an interface, and naming an undeclared one is a reference a router cannot resolve. `mycel validate` and startup now warn that it has no effect.
+
+- **A service with a schema file publishes the fields HCL flows serve beyond it** (#176). `_service { sdl }` published the file alone, so a field served by a flow and not declared in the file was missing from the contract the gateway composed. The file is still published as written, followed by the root fields it does not declare (as `extend type Query { … }` when the file has that root) and the types only those fields use.
+
+- **`requires` and `provides` on a field take a list**, as the federation guide showed: `requires = ["weight", "size"]` was accepted and dropped, so the directive was not published. It is now `@requires(fields: "weight size")`. The guide also wrote the field directives with a leading underscore (`_external`, `_requires`), which the parser refuses; it now shows the form that works (`external = true`), the error for an unknown constraint lists the directives too, and its example of referencing another subgraph's entity, a nested `object({...})` that parsed as `JSON`, is a declared key-only type instead.
 
 ## [3.16.0] - 2026-12-18
 

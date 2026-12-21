@@ -3,6 +3,7 @@ package runtime
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/matutetandil/mycel/v3/internal/parser"
 )
@@ -48,6 +49,20 @@ func InertFlowAttrs(config *parser.Configuration) []string {
 		// attribute worked or did nothing depending on how many places the
 		// flow wrote to. Both paths read them now, and the warning is gone
 		// rather than corrected — there is nothing left to warn about.
+	}
+
+	// `_implements` on a type is read and goes nowhere: nothing in HCL
+	// declares an interface, so the GraphQL type does not implement one and
+	// the published schema does not name it.
+	for _, t := range config.Types {
+		if t == nil || len(t.InterfaceNames) == 0 {
+			continue
+		}
+		warnings = append(warnings, fmt.Sprintf(
+			"type %q: `_implements` is ignored — HCL cannot declare an interface, so the type "+
+				"does not implement %s in the GraphQL schema. Declare the interface and the type "+
+				"in a schema file if clients need it",
+			t.Name, strings.Join(t.InterfaceNames, ", ")))
 	}
 
 	sort.Strings(warnings)
