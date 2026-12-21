@@ -713,6 +713,16 @@ func TypeSchema() Block {
 		// is what lets the IDE complete constraints and `mycel add type`
 		// generate a field that is correct by construction.
 		Open: true,
+		// The type directives: underscore-prefixed, so they never collide
+		// with a field name.
+		Attrs: []Attr{
+			{Name: "_key", Doc: "Federation entity key, @key(fields: ...); a list for several keys", Type: TypeString},
+			{Name: "_shareable", Doc: "Federation @shareable: several subgraphs may resolve this type", Type: TypeBool},
+			{Name: "_inaccessible", Doc: "Federation @inaccessible: hidden from the composed graph", Type: TypeBool},
+			{Name: "_description", Doc: "Description of the type", Type: TypeString},
+			{Name: "_implements", Doc: "Interfaces the type implements (not published: HCL declares no interfaces)", Type: TypeList},
+			{Name: "_input_required", Doc: "The GraphQL input generated from this type keeps its required fields non-null (by default every input field is optional)", Type: TypeBool},
+		},
 	}
 }
 

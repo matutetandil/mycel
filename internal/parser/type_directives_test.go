@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/matutetandil/mycel/v3/internal/validate"
@@ -162,5 +163,24 @@ func TestRequiresAndProvidesTakeAListOfFields(t *testing.T) {
 	}
 	if got := fields["seller"].Provides; got != "name" {
 		t.Errorf("provides = %q, want \"name\"", got)
+	}
+}
+
+func TestATypeCanAskItsInputToKeepItsRequiredFields(t *testing.T) {
+	schema := typeFrom(t, `
+  _input_required = true
+  sku = string`)
+	if !schema.InputRequired {
+		t.Error("_input_required was not read")
+	}
+}
+
+func TestAMisspeltTypeDirectiveIsRefused(t *testing.T) {
+	_, err := parseTypesIn(t, "type \"Cart\" {\n  _input_requierd = true\n  sku = string\n}\n")
+	if err == nil {
+		t.Fatal("a misspelt type directive was accepted and dropped")
+	}
+	if !strings.Contains(err.Error(), "_input_required") {
+		t.Errorf("the error does not list the directives there are: %v", err)
 	}
 }

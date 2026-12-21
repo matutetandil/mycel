@@ -271,7 +271,8 @@ func (c *HCLConverter) createEnumFromConstraint(fieldName string, values []strin
 }
 
 // createInputType creates a GraphQL input type from a TypeSchema.
-// All fields in auto-generated input types are optional (nullable) following
+// Unless the type says `_input_required = true`, all fields in
+// auto-generated input types are optional (nullable) following
 // GraphQL best practices: output types use non-null for server guarantees,
 // input types use nullable for flexible client input (create omits id,
 // update sends only changed fields, filters send only filter fields).
@@ -287,8 +288,12 @@ func (c *HCLConverter) createInputType(name string, schema *validate.TypeSchema)
 		Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
 			fields := graphql.InputObjectConfigFieldMap{}
 			for _, field := range schema.Fields {
+				var typ graphql.Input = c.mapHCLTypeToInput(&field)
+				if schema.InputRequired && field.Required && !field.External {
+					typ = graphql.NewNonNull(typ)
+				}
 				fields[field.Name] = &graphql.InputObjectFieldConfig{
-					Type:        c.mapHCLTypeToInput(&field),
+					Type:        typ,
 					Description: fmt.Sprintf("Input field %s", field.Name),
 				}
 			}

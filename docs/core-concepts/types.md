@@ -107,7 +107,7 @@ Before 3.17.0 a field typed by another declared type was refused by validation a
 | `max_length` | int | Maximum string length |
 | `pattern` | string | Regular expression the value must match |
 | `enum` | list | Value must be one of these strings |
-| `validate` | string | Reference to a custom validator |
+| `validator` | string | Reference to a custom validator |
 
 ### Number Constraints
 
@@ -303,8 +303,22 @@ type "Product" {
 |-----------|-------------------|-------------|
 | `_key = "id"` | `@key(fields: "id")` | Marks type as a federation entity |
 | `_shareable = true` | `@shareable` | Multiple subgraphs can resolve this type |
+| `_inaccessible = true` | `@inaccessible` | Hidden from the composed graph |
 | `_description = "..."` | Type description | Appears in schema docs |
-| `_implements = ["Node"]` | Implements interface | Interface implementations |
+| `_implements = ["Node"]` | — | Read but not published: HCL declares no interfaces |
+
+## Generated GraphQL Inputs
+
+Every type also gives a GraphQL input, `<Name>Input`, used when a mutation takes the type as an argument. Its fields are all optional by default, so an update can send only what changed. `_input_required = true` makes the input keep the type's required fields non-null (fields marked `external` stay optional, since another subgraph owns them):
+
+```hcl
+type "Cart" {
+  _input_required = true
+
+  sku  = string                          # input CartInput { sku: String!
+  note = string({ required = false })    #                   note: String }
+}
+```
 
 Field-level federation directives:
 

@@ -36,6 +36,12 @@ type TypeSchema struct {
 	// Hides the type from the composed supergraph schema.
 	Inaccessible bool
 
+	// InputRequired makes the GraphQL input generated from this type
+	// (<Name>Input) keep the type's required fields non-null. Without it
+	// every input field is optional, so an update can send only what
+	// changed.
+	InputRequired bool
+
 	// InterfaceNames lists the interfaces this type implements.
 	InterfaceNames []string
 

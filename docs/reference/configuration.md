@@ -1328,18 +1328,24 @@ the field's whole argument list. Types are written as `returns` is; see
 
 ```hcl
 type "NAME" {
-  # Federation directives (underscore-prefixed)
-  _key         = "id"
-  _shareable   = true
-  _description = "A user entity"
-  _implements  = ["Node"]
+  # Type directives (underscore-prefixed)
+  _key            = "id"          # or a list, for several keys
+  _shareable      = true
+  _inaccessible   = false
+  _description    = "A user entity"
+  _implements     = ["Node"]      # read, not published: HCL declares no interfaces
+  _input_required = true          # the generated <NAME>Input keeps required fields non-null
 
   # Field definitions
   field_name = base_type({ constraint = value, ... })
+  items      = list(OtherType)    # a list whose elements have a type
+  owner      = OtherType          # a value of another declared type
 }
 ```
 
-### Base types: `string`, `number`, `boolean`, `object`, `array`
+A directive name that is not one of these is refused.
+
+### Base types: `string`, `number`, `boolean` (or `bool`), `id`, `object`, `array` (or `list`), `list(T)`
 
 ### Field constraints
 
@@ -1353,15 +1359,15 @@ type "NAME" {
 | `enum` | string, number | Allowed values: `["a", "b"]` |
 | `min` | number | Minimum value |
 | `max` | number | Maximum value |
-| `validate` | any | Custom validator reference |
+| `validator` | any | Custom validator reference |
 
 ### Field federation directives
 
 | Directive | Description |
 |-----------|-------------|
 | `external = true` | `@external` — field from another subgraph |
-| `provides = "field"` | `@provides(fields: "field")` |
-| `requires = "field"` | `@requires(fields: "field")` |
+| `provides = "field"` or `["a", "b"]` | `@provides(fields: "field")` |
+| `requires = "field"` or `["a", "b"]` | `@requires(fields: "a b")` |
 | `shareable = true` | `@shareable` on field |
 | `inaccessible = true` | `@inaccessible` |
 | `override = "subgraph"` | `@override(from: "subgraph")` |

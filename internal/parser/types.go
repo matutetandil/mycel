@@ -123,6 +123,9 @@ func parseTypeBlock(block *hcl.Block, ctx *hcl.EvalContext) (*validate.TypeSchem
 	return schema, nil
 }
 
+// typeDirectiveNames are the underscore-prefixed attributes a type block takes.
+var typeDirectiveNames = []string{"_key", "_shareable", "_inaccessible", "_description", "_implements", "_input_required"}
+
 // parseTypeDirective parses a federation directive attribute on a type.
 func parseTypeDirective(schema *validate.TypeSchema, name string, attr *hcl.Attribute, ctx *hcl.EvalContext) error {
 	val, diags := attr.Expr.Value(ctx)
@@ -151,6 +154,9 @@ func parseTypeDirective(schema *validate.TypeSchema, name string, attr *hcl.Attr
 	case "_description":
 		schema.Description = stringOrEmpty(val)
 
+	case "_input_required":
+		schema.InputRequired = boolOrFalse(val)
+
 	case "_implements":
 		// List of interface names
 		if val.Type().IsTupleType() || val.Type().IsListType() {
@@ -161,8 +167,12 @@ func parseTypeDirective(schema *validate.TypeSchema, name string, attr *hcl.Attr
 		} else {
 			schema.InterfaceNames = append(schema.InterfaceNames, stringOrEmpty(val))
 		}
+	default:
+		// An underscore marks a type directive, not a field, so a misspelt
+		// one was neither: it was dropped, and the type behaved as if it
+		// had not been written.
+		return fmt.Errorf("there is no type directive called %q; the ones there are: %s", name, strings.Join(typeDirectiveNames, ", "))
 	}
-
 	return nil
 }
 

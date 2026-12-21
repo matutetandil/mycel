@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/graphql-go/graphql"
+
 	"github.com/matutetandil/mycel/v3/internal/validate"
 )
 
@@ -259,5 +261,86 @@ func TestAListFieldIsExportedWithItsElementType(t *testing.T) {
 		if !strings.Contains(sdl, want) {
 			t.Errorf("missing %q:\n%s", want, sdl)
 		}
+	}
+}
+
+func TestTheExportedSchemaDeclaresWhatItUsesAndItsInputsNameInputs(t *testing.T) {
+	sdl := ExportSDL([]*validate.TypeSchema{
+		{Name: "Customer", Fields: []validate.FieldSchema{
+			{Name: "email", Type: "string", Required: true, Constraints: []validate.Constraint{&validate.FormatConstraint{Format: "email"}}},
+			{Name: "tier", Type: "string", Constraints: []validate.Constraint{&validate.EnumConstraint{Values: []string{"gold", "silver"}}}},
+		}},
+		{Name: "Order", Fields: []validate.FieldSchema{
+			{Name: "customer", Type: "Customer", Required: true},
+			{Name: "lines", Type: "array", Items: "Customer"},
+		}},
+	}, nil)
+	for _, want := range []string{"  customer: CustomerInput\n", "  lines: [CustomerInput!]\n"} {
+		if !strings.Contains(sdl[strings.Index(sdl, "input OrderInput"):], want) {
+			t.Errorf("the exported OrderInput is missing %q:\n%s", want, sdl)
+		}
+	}
+	if missing := undeclaredTypes(t, sdl); len(missing) > 0 {
+		t.Errorf("the exported schema uses types it never declares: %v\n%s", missing, sdl)
+	}
+}
+
+func cartTypes(inputRequired bool) map[string]*validate.TypeSchema {
+	return map[string]*validate.TypeSchema{
+		"Cart": {Name: "Cart", InputRequired: inputRequired, Fields: []validate.FieldSchema{
+			{Name: "sku", Type: "string", Required: true},
+			{Name: "note", Type: "string"},
+			{Name: "price", Type: "number", Required: true, External: true},
+		}},
+	}
+}
+
+func TestAnInputCanKeepTheRequiredFieldsOfItsType(t *testing.T) {
+	b := federatedBuilder(t)
+	if err := b.LoadHCLTypes(cartTypes(true)); err != nil {
+		t.Fatalf("LoadHCLTypes: %v", err)
+	}
+	if err := b.RegisterHandlerWithArgs("Mutation.saveCart", noop, "Cart", []*ArgDef{{Name: "cart", Type: "Cart", Required: true}}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	sdl := serviceSDL(t, b)
+	// An external field belongs to another subgraph: the input never
+	// requires it.
+	if want := "input CartInput {\n  note: String\n  price: Float\n  sku: String!\n}"; !strings.Contains(sdl, want) {
+		t.Errorf("missing %q:\n%s", want, sdl)
+	}
+
+	schema, err := b.Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	res := graphql.Do(graphql.Params{Schema: *schema, RequestString: `mutation { saveCart(cart: { note: "x" }) { sku } }`})
+	if len(res.Errors) == 0 {
+		t.Error("an input without its required sku was accepted")
+	}
+}
+
+func TestWithoutTheFlagAnInputIsAllOptional(t *testing.T) {
+	b := federatedBuilder(t)
+	if err := b.LoadHCLTypes(cartTypes(false)); err != nil {
+		t.Fatalf("LoadHCLTypes: %v", err)
+	}
+	if err := b.RegisterHandlerWithArgs("Mutation.saveCart", noop, "Cart", []*ArgDef{{Name: "cart", Type: "Cart"}}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	sdl := serviceSDL(t, b)
+	if want := "input CartInput {\n  note: String\n  price: Float\n  sku: String\n}"; !strings.Contains(sdl, want) {
+		t.Errorf("missing %q:\n%s", want, sdl)
+	}
+}
+
+func TestTheExportedInputFollowsTheSameRule(t *testing.T) {
+	strict := ExportSDL([]*validate.TypeSchema{cartTypes(true)["Cart"]}, nil)
+	if !strings.Contains(strict, "input CartInput {\n  sku: String!\n  note: String\n  price: Float\n}") {
+		t.Errorf("exported strict input:\n%s", strict)
+	}
+	loose := ExportSDL([]*validate.TypeSchema{cartTypes(false)["Cart"]}, nil)
+	if !strings.Contains(loose, "input CartInput {\n  sku: String\n  note: String\n  price: Float\n}") {
+		t.Errorf("exported input should be all optional, as served:\n%s", loose)
 	}
 }
