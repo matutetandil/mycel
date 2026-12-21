@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/matutetandil/mycel/v3/internal/clientip"
 )
 
 // Handler provides HTTP handlers for auth endpoints
@@ -714,27 +716,11 @@ func userToResponse(u *User) map[string]interface{} {
 	return resp
 }
 
-// getClientIP extracts the client IP from the request
+// getClientIP is the client address of a request, resolved against the
+// service's trusted_proxies like the rate limiter's: X-Forwarded-For is read
+// only from a trusted proxy. Read from anyone, a client sets its own address —
+// a new one on every login attempt, and the per-address limits and lockouts
+// never count it twice.
 func getClientIP(r *http.Request) string {
-	// Check X-Forwarded-For header
-	xff := r.Header.Get("X-Forwarded-For")
-	if xff != "" {
-		// Take the first IP in the list
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
-	}
-
-	// Check X-Real-IP header
-	xri := r.Header.Get("X-Real-IP")
-	if xri != "" {
-		return xri
-	}
-
-	// Fall back to RemoteAddr
-	ip := r.RemoteAddr
-	// Remove port if present
-	if idx := strings.LastIndex(ip, ":"); idx != -1 {
-		ip = ip[:idx]
-	}
-	return ip
+	return clientip.Default().FromRequest(r)
 }

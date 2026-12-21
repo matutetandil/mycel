@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/matutetandil/mycel/v3/internal/httpserve"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,6 +16,8 @@ import (
 
 	"github.com/matutetandil/mycel/v3/internal/connector"
 	"github.com/matutetandil/mycel/v3/internal/connector/httpshare"
+	"github.com/matutetandil/mycel/v3/internal/httpserve"
+	"github.com/matutetandil/mycel/v3/internal/ratelimit"
 )
 
 // HandlerFunc is a function that handles a flow request.
@@ -52,6 +53,17 @@ type Connector struct {
 	eventID  uint64 // atomic counter for event IDs
 	clientID uint64 // atomic counter for client IDs
 	started  bool
+	// rateLimiter is the service-wide limit, set by the runtime when the
+	// service writes a rate_limit block. It counts connections: one per
+	// opened stream, not one per message. Nil means unlimited.
+	rateLimiter *ratelimit.Limiter
+}
+
+// SetRateLimiter sets the service-wide rate limiter (runtime.RateLimitRegistrar).
+func (c *Connector) SetRateLimiter(rl *ratelimit.Limiter) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.rateLimiter = rl
 }
 
 // New creates a new SSE connector.
@@ -139,9 +151,17 @@ func (c *Connector) Start(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc(c.path, c.handleSSE)
 
+	var handler http.Handler = mux
+	if c.rateLimiter != nil {
+		// Refused before the upgrade, with a plain 429 the client sees as a
+		// failed connection attempt.
+		handler = c.rateLimiter.Middleware(mux)
+		c.logger.Info("rate limiting enabled", "connector", c.name)
+	}
+
 	c.server = &http.Server{
 		Addr:    fmt.Sprintf("%s:%d", c.host, c.port),
-		Handler: mux,
+		Handler: handler,
 	}
 
 	// Take the port before reporting success: ListenAndServe inside the

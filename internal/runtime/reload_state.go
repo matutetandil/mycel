@@ -4,9 +4,11 @@ import (
 	"context"
 
 	"github.com/matutetandil/mycel/v3/internal/aspect"
+	"github.com/matutetandil/mycel/v3/internal/clientip"
 	"github.com/matutetandil/mycel/v3/internal/connector"
 	"github.com/matutetandil/mycel/v3/internal/flow"
 	"github.com/matutetandil/mycel/v3/internal/parser"
+	"github.com/matutetandil/mycel/v3/internal/ratelimit"
 	"github.com/matutetandil/mycel/v3/internal/transform"
 	"github.com/matutetandil/mycel/v3/internal/validate"
 )
@@ -42,6 +44,10 @@ type reloadSnapshot struct {
 	aspectExecutor    *aspect.Executor
 	flows             *FlowRegistry
 	suspendedStarters []suspendedConnector
+
+	rateLimiter         *ratelimit.Limiter
+	rateLimitEverywhere bool
+	clientIP            *clientip.Resolver
 }
 
 // snapshotForReload records the running state before a reload touches it.
@@ -57,6 +63,10 @@ func (r *Runtime) snapshotForReload() *reloadSnapshot {
 		aspectExecutor:    r.aspectExecutor,
 		flows:             r.flows,
 		suspendedStarters: r.suspendedStarters,
+
+		rateLimiter:         r.rateLimiter,
+		rateLimitEverywhere: r.rateLimitEverywhere,
+		clientIP:            r.clientIP,
 	}
 }
 
@@ -76,6 +86,10 @@ func (r *Runtime) restore(previous *reloadSnapshot) {
 	r.aspectExecutor = previous.aspectExecutor
 	r.flows = previous.flows
 	r.suspendedStarters = previous.suspendedStarters
+	r.rateLimiter = previous.rateLimiter
+	r.rateLimitEverywhere = previous.rateLimitEverywhere
+	r.clientIP = previous.clientIP
+	clientip.SetDefault(previous.clientIP)
 }
 
 // abandon closes whatever the failed reload managed to open, so a reload that

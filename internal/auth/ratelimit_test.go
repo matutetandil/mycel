@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/matutetandil/mycel/v3/internal/clientip"
 )
 
 func TestRateLimiter(t *testing.T) {
@@ -226,6 +228,13 @@ func TestExtractEndpoint(t *testing.T) {
 }
 
 func TestGetClientIPFromRequest(t *testing.T) {
+	proxies, err := clientip.New([]string{"127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientip.SetDefault(proxies)
+	defer clientip.SetDefault(nil)
+
 	tests := []struct {
 		name       string
 		remoteAddr string
@@ -242,13 +251,20 @@ func TestGetClientIPFromRequest(t *testing.T) {
 			name:       "from X-Forwarded-For",
 			remoteAddr: "127.0.0.1:12345",
 			xff:        "203.0.113.195, 70.41.3.18, 150.172.238.178",
-			expected:   "203.0.113.195",
+			expected:   "150.172.238.178",
 		},
 		{
 			name:       "from X-Real-IP",
 			remoteAddr: "127.0.0.1:12345",
 			xri:        "203.0.113.195",
 			expected:   "203.0.113.195",
+		},
+		{
+			name:       "a forwarded header from a sender that is not a trusted proxy",
+			remoteAddr: "192.168.1.1:12345",
+			xff:        "203.0.113.195",
+			xri:        "203.0.113.196",
+			expected:   "192.168.1.1",
 		},
 		{
 			name:       "X-Forwarded-For takes precedence",

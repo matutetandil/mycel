@@ -27,6 +27,7 @@ import (
 	"github.com/matutetandil/mycel/v3/internal/aspect"
 	"github.com/matutetandil/mycel/v3/internal/auth"
 	"github.com/matutetandil/mycel/v3/internal/banner"
+	"github.com/matutetandil/mycel/v3/internal/clientip"
 	"github.com/matutetandil/mycel/v3/internal/codec"
 	"github.com/matutetandil/mycel/v3/internal/connector"
 	"github.com/matutetandil/mycel/v3/internal/connector/cache"
@@ -105,9 +106,16 @@ type Runtime struct {
 	health            *health.Manager
 	metrics           *metrics.Registry
 	rateLimiter       *ratelimit.Limiter
-	logger            *slog.Logger
-	environment       string
-	configDir         string
+	// rateLimitEverywhere is true when the service writes a rate_limit block.
+	// The limit an environment turns on by itself covers REST only: every
+	// other server would start refusing traffic on upgrade, and behind a
+	// router (Cosmo) or a balancer not listed in trusted_proxies all clients
+	// share the router's address — one budget for the whole service.
+	rateLimitEverywhere bool
+	clientIP            *clientip.Resolver
+	logger              *slog.Logger
+	environment         string
+	configDir           string
 
 	// Aspect-Oriented Programming (AOP) components
 	aspectRegistry *aspect.Registry
@@ -1581,9 +1589,7 @@ func (r *Runtime) startServers(ctx context.Context) error {
 			}
 
 			// Set rate limiter if connector supports it
-			if rlr, ok := conn.(RateLimitRegistrar); ok && r.rateLimiter != nil {
-				rlr.SetRateLimiter(r.rateLimiter)
-			}
+			r.attachRateLimiter(conn)
 
 			// Register flow handlers for this connector
 			r.registerFlowHandlers(name, conn)
@@ -2544,6 +2550,20 @@ type RateLimitRegistrar interface {
 	SetRateLimiter(rl *ratelimit.Limiter)
 }
 
+// attachRateLimiter hands the service-wide limiter to a server. With a
+// rate_limit block every server gets it; the limit an environment turns on by
+// itself reaches REST only (see rateLimitEverywhere).
+func (r *Runtime) attachRateLimiter(conn connector.Connector) {
+	rlr, ok := conn.(RateLimitRegistrar)
+	if !ok || r.rateLimiter == nil {
+		return
+	}
+	if !r.rateLimitEverywhere && conn.Type() != "rest" {
+		return
+	}
+	rlr.SetRateLimiter(r.rateLimiter)
+}
+
 // drainReplacedAspects drains the async aspects of a configuration a reload
 // replaced, bounded by the shutdown timeout so a stuck destination cannot
 // hold the reload.
@@ -2596,6 +2616,23 @@ func (r *Runtime) initAspects() error {
 func (r *Runtime) initRateLimiter() {
 	envDefs := envdefaults.ForEnvironment(r.environment)
 
+	r.rateLimiter = nil
+	r.rateLimitEverywhere = false
+
+	// The client address rate limiting and auth key on. The list was
+	// validated by the parser.
+	var proxies []string
+	if r.config.ServiceConfig != nil {
+		proxies = r.config.ServiceConfig.TrustedProxies
+	}
+	resolver, err := clientip.New(proxies)
+	if err != nil {
+		r.logger.Error("trusted_proxies ignored", "error", err)
+		resolver, _ = clientip.New(nil)
+	}
+	r.clientIP = resolver
+	clientip.SetDefault(resolver)
+
 	if r.config.ServiceConfig == nil || r.config.ServiceConfig.RateLimit == nil {
 		// No explicit rate limit config — use environment default
 		if envDefs.RateLimitEnabled {
@@ -2605,6 +2642,7 @@ func (r *Runtime) initRateLimiter() {
 				Burst:             200,
 				ExcludePaths:      []string{"/health", "/health/live", "/health/ready", "/metrics"},
 				EnableHeaders:     true,
+				ClientIP:          resolver,
 			})
 			r.logger.Info("rate limiting enabled by environment default",
 				"environment", r.environment,
@@ -2629,9 +2667,11 @@ func (r *Runtime) initRateLimiter() {
 		ExcludePaths:      rlConfig.ExcludePaths,
 		EnableHeaders:     rlConfig.EnableHeaders,
 		Storage:           rlConfig.Storage,
+		ClientIP:          resolver,
 	}
 
 	r.rateLimiter = ratelimit.New(rlCfg)
+	r.rateLimitEverywhere = true
 
 	r.logger.Info("rate limiting configured",
 		"requests_per_second", rlConfig.RequestsPerSecond,
@@ -2888,6 +2928,12 @@ func (r *Runtime) hotReloadSwitch(ctx context.Context) error {
 		return fmt.Errorf("failed to initialize connectors: %w", err)
 	}
 
+	// The limiter, built again: a changed rate_limit block or trusted_proxies
+	// list applies, and a Redis store follows the new connector instead of
+	// the one about to be closed.
+	r.initRateLimiter()
+	r.upgradeRateLimiterToRedis()
+
 	// Initialize aspects (creates executor with new connectors)
 	if err := r.initAspects(); err != nil {
 		r.restore(previous)
@@ -2976,9 +3022,7 @@ func (r *Runtime) hotReloadSwitch(ctx context.Context) error {
 		if mr, ok := conn.(MetricsRegistrar); ok {
 			mr.SetMetrics(r.metrics)
 		}
-		if rlr, ok := conn.(RateLimitRegistrar); ok && r.rateLimiter != nil {
-			rlr.SetRateLimiter(r.rateLimiter)
-		}
+		r.attachRateLimiter(conn)
 
 		// Re-register flow handlers against the NEW connector instance.
 		// CloseAll above wiped the previous instance and its internal
@@ -3029,6 +3073,10 @@ func (r *Runtime) hotReloadSwitch(ctx context.Context) error {
 			}
 		}
 		r.suspendedStarters = nil
+	}
+
+	if previous.rateLimiter != nil && previous.rateLimiter != r.rateLimiter {
+		previous.rateLimiter.Close()
 	}
 
 	return nil

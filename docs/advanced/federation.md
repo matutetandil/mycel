@@ -209,6 +209,52 @@ services:
 
 The gateway polls `_service { sdl }` on startup and stitches the schemas together. Queries crossing subgraph boundaries are automatically planned and executed in parallel.
 
+## Rate Limiting Behind the Router
+
+A subgraph's connections come from the router, so to the subgraph every client
+has the router's address. With a `rate_limit` block in the service, that makes
+all of the router's traffic one budget.
+
+To count clients one by one, three things have to hold:
+
+1. **Something in front of the router writes `X-Forwarded-For`** with the
+   address it saw — usually the load balancer. The router does not add one.
+2. **The router passes it on.** By default Cosmo forwards no client headers;
+   add a propagation rule to its configuration:
+
+   ```yaml
+   headers:
+     all:
+       request:
+         - op: "propagate"
+           named: X-Forwarded-For
+   ```
+
+3. **The subgraph trusts the router** (and only the router):
+
+   ```hcl
+   service {
+     name            = "orders-subgraph"
+     trusted_proxies = ["10.20.0.0/16"]   # the router's network
+
+     rate_limit {
+       requests_per_second = 50
+       burst               = 100
+     }
+   }
+   ```
+
+If clients reach the router directly, with nothing in front of it, the
+propagated header is whatever the client wrote and no subgraph can tell a real
+address from a made-up one. Limit at the edge instead, before the router.
+
+Until the router is listed, the subgraph logs `forwarded client address
+ignored` once with the router's address — the value to put in
+`trusted_proxies`. See [`trusted_proxies`](../reference/configuration.md#trusted_proxies).
+
+Without a `rate_limit` block the subgraph is not limited: the limit staging and
+production turn on by themselves covers REST servers only.
+
 ## SDL Generation
 
 Mycel generates Federation v2-compliant SDL from your HCL types and flows. You can inspect what gets sent to the gateway:
