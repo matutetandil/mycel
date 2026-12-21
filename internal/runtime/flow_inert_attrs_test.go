@@ -6,6 +6,7 @@ import (
 
 	"github.com/matutetandil/mycel/v3/internal/flow"
 	"github.com/matutetandil/mycel/v3/internal/parser"
+	"github.com/matutetandil/mycel/v3/internal/validate"
 )
 
 // `params` on a destination was reported here as inert, and the warning was
@@ -129,5 +130,15 @@ func TestATransformThatHasSomewhereToGoIsFine(t *testing.T) {
 				t.Errorf("warnings = %v, want none", warnings)
 			}
 		})
+	}
+}
+
+func TestImplementsOnATypeIsReportedAsInert(t *testing.T) {
+	warnings := InertFlowAttrs(&parser.Configuration{Types: []*validate.TypeSchema{
+		{Name: "Product", InterfaceNames: []string{"Node", "Priced"}},
+		{Name: "Order"},
+	}})
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `type "Product"`) || !strings.Contains(warnings[0], "Node, Priced") {
+		t.Fatalf("warnings = %v, want one naming Product and its interfaces", warnings)
 	}
 }

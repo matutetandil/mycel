@@ -305,7 +305,7 @@ type "Product" {
 | `_shareable = true` | `@shareable` | Multiple subgraphs can resolve this type |
 | `_inaccessible = true` | `@inaccessible` | Hidden from the composed graph |
 | `_description = "..."` | Type description | Appears in schema docs |
-| `_implements = ["Node"]` | — | Read but not published: HCL declares no interfaces |
+| `_implements = ["Node"]` | — | No effect: HCL declares no interfaces, so `mycel validate` and startup warn about it |
 
 ## Generated GraphQL Inputs
 

@@ -720,7 +720,7 @@ func TypeSchema() Block {
 			{Name: "_shareable", Doc: "Federation @shareable: several subgraphs may resolve this type", Type: TypeBool},
 			{Name: "_inaccessible", Doc: "Federation @inaccessible: hidden from the composed graph", Type: TypeBool},
 			{Name: "_description", Doc: "Description of the type", Type: TypeString},
-			{Name: "_implements", Doc: "Interfaces the type implements (not published: HCL declares no interfaces)", Type: TypeList},
+			{Name: "_implements", Doc: "Interfaces the type implements: no effect, HCL declares no interfaces (validate warns)", Type: TypeList},
 			{Name: "_input_required", Doc: "The GraphQL input generated from this type keeps its required fields non-null (by default every input field is optional)", Type: TypeBool},
 		},
 	}

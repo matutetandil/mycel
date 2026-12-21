@@ -1333,7 +1333,7 @@ type "NAME" {
   _shareable      = true
   _inaccessible   = false
   _description    = "A user entity"
-  _implements     = ["Node"]      # read, not published: HCL declares no interfaces
+  _implements     = ["Node"]      # no effect (warned): HCL declares no interfaces
   _input_required = true          # the generated <NAME>Input keeps required fields non-null
 
   # Field definitions
