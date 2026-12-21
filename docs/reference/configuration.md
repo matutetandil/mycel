@@ -49,6 +49,8 @@ service {
   version    = "2.1.0"          # Service version
   admin_port = 9090             # Health/metrics port when no REST connector (default: 9090)
 
+  required_version = ">= 3.19, < 4"  # Mycel releases this configuration needs (default: any)
+
   trusted_proxies = ["10.0.0.0/8"]  # Proxies whose X-Forwarded-For is believed (default: none)
 
   rate_limit {
@@ -85,7 +87,59 @@ service {
 | `name` | string | `"mycel-service"` | Service name |
 | `version` | string | `"0.0.0"` | Service version |
 | `admin_port` | int | `9090` | Standalone admin server port |
+| `required_version` | string | any | Mycel releases this configuration needs, such as `">= 3.19, < 4"`. Checked before anything else |
 | `trusted_proxies` | list | `[]` | Proxies (addresses or CIDR ranges) whose `X-Forwarded-For` / `X-Real-IP` are believed when working out the client address |
+
+#### required_version
+
+A configuration and the binary that runs it ship separately — a ConfigMap and
+an image tag, a repository and a Homebrew install. `required_version` says
+which releases the configuration was written for, so running it on another one
+stops with an error that says so:
+
+```
+this configuration requires mycel >= 3.19, < 4 (service required_version, config.mycel:3); this is mycel 3.18.0 — run a release that satisfies it
+```
+
+- **Checked first.** Only this attribute is read, from every file, before the
+  rest is parsed. A configuration that uses something a newer release added
+  gets the version error, not an "unsupported argument" about the first
+  attribute the binary does not know.
+- **Everywhere the configuration is read:** `mycel start`, `validate`,
+  `check`, the editor, and hot reload. A reload asking for another release is
+  refused and the service keeps the configuration it was running.
+- **Every declaration holds.** If several files write it, the binary has to
+  satisfy all of them.
+- **A literal string.** It is read before constants and `env()` exist.
+- **A development build** (version `dev`) skips the check.
+
+Constraints are the ones plugin versions use, separated by commas: `>=`, `>`,
+`<=`, `<`, `!=`, `=` (or a bare version), `^3.19` (`>= 3.19.0, < 4.0.0`), and
+`~3.19` / `~> 3.19` (`>= 3.19.0, < 3.20.0`).
+
+!!! warning "`~>` is not Terraform's"
+    In Terraform `~> 3.19` allows every 3.x from 3.19 on. Here it allows only
+    3.19.x — the same rule as a plugin's `version`. For "this minor or later,
+    within the major", write `>= 3.19, < 4` or `^3.19`.
+
+Which bound to write follows from [the versioning policy](../versioning.md):
+a minor adds to the language and takes nothing away, and only a major may
+refuse a configuration that worked. So `>= <the minor that added what you
+use>, < <next major>` is the usual requirement. Add the patch when the
+configuration relies on a fix: `>= 3.10.1` for a flow with a `step` and more
+than one `to`, which wrote nothing before that release.
+
+The attribute exists from 3.19.0. An older binary does not know it and refuses
+the configuration as an unsupported argument — still an error rather than a
+configuration running on a release it was not written for. On 3.16.0, for
+example:
+
+```
+Error: validation failed: failed to parse /cfg/config.mycel: service parse error: service block error: /cfg/config.mycel:3,3-19: Unsupported argument; An argument named "required_version" is not expected here.
+```
+
+That error means the binary is older than 3.19.0: run a newer release, or the
+one the attribute asks for.
 
 #### trusted_proxies
 
