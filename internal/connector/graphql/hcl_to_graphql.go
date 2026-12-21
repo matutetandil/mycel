@@ -363,6 +363,13 @@ func (c *HCLConverter) GetType(name string) *graphql.Object {
 	return c.types[name]
 }
 
+// TypeSchema returns the declaration a type was converted from.
+func (c *HCLConverter) TypeSchema(name string) *validate.TypeSchema {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.typeSchemas[name]
+}
+
 // GetInput returns a converted input type by name.
 func (c *HCLConverter) GetInput(name string) *graphql.InputObject {
 	c.mu.RLock()
@@ -413,91 +420,6 @@ func (c *HCLConverter) AllEnums() map[string]*graphql.Enum {
 	return result
 }
 
-// GenerateSDL generates SDL from converted types.
-func (c *HCLConverter) GenerateSDL() string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	var sb strings.Builder
-
-	// Generate enum definitions
-	for name, enum := range c.enums {
-		sb.WriteString(fmt.Sprintf("enum %s {\n", name))
-		for _, val := range enum.Values() {
-			sb.WriteString(fmt.Sprintf("  %s\n", val.Name))
-		}
-		sb.WriteString("}\n\n")
-	}
-
-	// Generate type definitions with federation directives
-	for name, schema := range c.typeSchemas {
-		sb.WriteString(fmt.Sprintf("type %s", name))
-
-		// Add type-level federation directives
-		directives := c.typeDirectivesToSDL(schema)
-		if directives != "" {
-			sb.WriteString(" " + directives)
-		}
-
-		sb.WriteString(" {\n")
-		for _, field := range schema.Fields {
-			gqlType := c.fieldTypeToSDL(&field)
-			if field.Required && !field.External {
-				gqlType += "!"
-			}
-			fieldDirectives := c.fieldDirectivesToSDL(&field)
-			sb.WriteString(fmt.Sprintf("  %s: %s%s\n", field.Name, gqlType, fieldDirectives))
-		}
-		sb.WriteString("}\n\n")
-	}
-
-	// Generate input type definitions (no federation directives on inputs)
-	for name, schema := range c.typeSchemas {
-		sb.WriteString(fmt.Sprintf("input %sInput {\n", name))
-		for _, field := range schema.Fields {
-			// Skip external fields in input types
-			if field.External {
-				continue
-			}
-			gqlType := c.fieldTypeToSDL(&field)
-			if field.Required {
-				gqlType += "!"
-			}
-			sb.WriteString(fmt.Sprintf("  %s: %s\n", field.Name, gqlType))
-		}
-		sb.WriteString("}\n\n")
-	}
-
-	return sb.String()
-}
-
-// typeDirectivesToSDL generates federation directives for a type.
-func (c *HCLConverter) typeDirectivesToSDL(schema *validate.TypeSchema) string {
-	var directives []string
-
-	// @key directive(s)
-	for _, key := range schema.Keys {
-		directives = append(directives, fmt.Sprintf("@key(fields: \"%s\")", key))
-	}
-
-	// @shareable directive
-	if schema.Shareable {
-		directives = append(directives, "@shareable")
-	}
-
-	// @inaccessible directive
-	if schema.Inaccessible {
-		directives = append(directives, "@inaccessible")
-	}
-
-	// implements interfaces
-	if len(schema.InterfaceNames) > 0 {
-		directives = append(directives, fmt.Sprintf("implements %s", strings.Join(schema.InterfaceNames, " & ")))
-	}
-
-	return strings.Join(directives, " ")
-}
-
 // fieldDirectivesToSDL generates federation directives for a field.
 func (c *HCLConverter) fieldDirectivesToSDL(field *validate.FieldSchema) string {
 	var directives []string
@@ -536,58 +458,6 @@ func (c *HCLConverter) fieldDirectivesToSDL(field *validate.FieldSchema) string 
 		return ""
 	}
 	return " " + strings.Join(directives, " ")
-}
-
-// fieldTypeToSDL converts a field type to SDL string representation.
-func (c *HCLConverter) fieldTypeToSDL(field *validate.FieldSchema) string {
-	// Check for enum
-	for _, constraint := range field.Constraints {
-		if _, ok := constraint.(*validate.EnumConstraint); ok {
-			return toPascalCase(field.Name) + "Enum"
-		}
-	}
-
-	// Check for format
-	for _, constraint := range field.Constraints {
-		if fc, ok := constraint.(*validate.FormatConstraint); ok {
-			switch fc.Format {
-			case "email":
-				return "Email"
-			case "url":
-				return "URL"
-			case "uuid":
-				return "UUID"
-			case "date":
-				return "Date"
-			case "datetime":
-				return "DateTime"
-			}
-		}
-	}
-
-	switch field.Type {
-	case "string":
-		return "String"
-	case "number":
-		if c.isIntegerField(field) {
-			return "Int"
-		}
-		return "Float"
-	case "boolean":
-		return "Boolean"
-	case "id":
-		return "ID"
-	case "array":
-		return "[JSON]"
-	case "object":
-		return "JSON"
-	default:
-		// Check if it's a known type
-		if _, exists := c.types[field.Type]; exists {
-			return field.Type
-		}
-		return "JSON"
-	}
 }
 
 // Helper functions

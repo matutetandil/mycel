@@ -1017,7 +1017,20 @@ func (b *SchemaBuilder) HasField(operation string) bool {
 	return false
 }
 
-// generateSDL generates the complete SDL for the schema.
+// generateSDL generates the SDL a federated service publishes through
+// `_service { sdl }`. It is printed from the schema the service serves — the
+// root fields and every type they or an entity reach, by identity — so the
+// contract a router composes is the one the server answers:
+//
+//   - a declared type is printed with its own fields and its federation
+//     directives (`_key`, `_shareable`, `external`, `requires`, …), entities
+//     included;
+//   - with a schema file, the file is published as written, followed by what
+//     the service serves beyond it: root fields the file does not declare
+//     (as `extend type Query { … }` when the file has that root) and the
+//     types only they use;
+//   - everything in name order, so the text is the same on every start, and
+//     a root type with no fields is left out, as GraphQL requires.
 func (b *SchemaBuilder) generateSDL() string {
 	var sb strings.Builder
 
@@ -1027,112 +1040,127 @@ func (b *SchemaBuilder) generateSDL() string {
 		sb.WriteString("\n")
 	}
 
-	// If we have raw SDL from a file, use it
+	// What the schema file already says, if there is one: its root fields
+	// and its named types are published as written, not again.
+	declared := map[string]bool{}
+	declaredRoot := map[string]map[string]bool{}
+	fileHasRoot := map[string]bool{}
 	if b.rawSDL != "" {
-		sb.WriteString(b.rawSDL)
-		return sb.String()
+		sb.WriteString(strings.TrimRight(b.rawSDL, "\n") + "\n\n")
+		if p := b.parsedSchema; p != nil {
+			for name := range p.Types {
+				declared[name] = true
+			}
+			for name := range p.Enums {
+				declared[name] = true
+			}
+			for name := range p.Inputs {
+				declared[name] = true
+			}
+			for name := range p.Interfaces {
+				declared[name] = true
+			}
+			for name := range p.Unions {
+				declared[name] = true
+			}
+			for _, name := range p.Scalars {
+				declared[name] = true
+			}
+			for root, typ := range map[string]*ParsedType{"Query": p.Query, "Mutation": p.Mutation, "Subscription": p.Subscription} {
+				if typ == nil {
+					continue
+				}
+				fileHasRoot[root] = true
+				declared[root] = true
+				declaredRoot[root] = map[string]bool{}
+				for field := range typ.Fields {
+					declaredRoot[root][field] = true
+				}
+			}
+		}
 	}
 
-	// Generate SDL from registered fields. Fields and arguments in name order,
-	// arguments with their defaults: this is the contract a federation router
-	// composes, so it has to say what the running schema takes, and say it
-	// the same way on every start.
-	writeRoot := func(name string, fields graphql.Fields, skip ...string) {
-		names := sortedFieldNames(fields, skip...)
+	// The root fields to print: in name order, without the two the
+	// federation protocol adds, and without what the file declares.
+	var starts []graphql.Type
+	writeRoot := func(name string, fields graphql.Fields) {
+		var names []string
+		for _, fieldName := range sortedFieldNames(fields, "_service", "_entities") {
+			if !declaredRoot[name][fieldName] {
+				names = append(names, fieldName)
+			}
+		}
 		if len(names) == 0 {
 			// A type with no fields is not GraphQL. A subgraph that serves
 			// no queries says nothing about Query, as for the other roots;
 			// the federation fields are the router's to add.
 			return
 		}
-		sb.WriteString("type " + name + " {\n")
+		keyword := "type "
+		if fileHasRoot[name] {
+			keyword = "extend type "
+		}
+		sb.WriteString(keyword + name + " {\n")
 		for _, fieldName := range names {
 			field := fields[fieldName]
+			starts = append(starts, field.Type)
+			for _, a := range field.Args {
+				starts = append(starts, a.Type)
+			}
 			sb.WriteString("  " + fieldName + formatArgs(field.Args))
 			sb.WriteString(fmt.Sprintf(": %s\n", formatGraphQLType(field.Type)))
 		}
 		sb.WriteString("}\n\n")
 	}
-	writeRoot("Query", b.queryFields, "_service", "_entities")
+	writeRoot("Query", b.queryFields)
 	writeRoot("Mutation", b.mutationFields)
 	writeRoot("Subscription", b.subscriptionFields)
 
-	// Add registered types with @key directives
+	// An entity is served through `_entities` whether or not a root field
+	// returns it, so it is published either way.
 	if b.federation != nil {
-		for _, entityName := range b.federation.GetEntityNames() {
-			sb.WriteString(fmt.Sprintf("type %s @key(fields: \"id\") {\n", entityName))
-			sb.WriteString("  id: ID!\n")
-			sb.WriteString("  _json: JSON\n")
-			sb.WriteString("}\n\n")
+		for _, name := range b.federation.GetEntityNames() {
+			if t, ok := b.types[name]; ok {
+				starts = append(starts, t)
+			}
 		}
 	}
 
-	// Add HCL-generated object types — only the ones the schema serves, and
-	// like everything else here in name order, fields too: the converter
-	// keeps them in maps, and printing in map order gave a different text on
-	// every start for the same contract. Every
-	// declared type has an object and a generated input, and printing all of
-	// them published types no field uses; a type declared for validation
-	// alone, named ProductInput next to a Product, came out as an object type
-	// with the same name as the input generated for Product, which a
-	// federation router refuses.
-	reachable := b.reachableTypes()
-	if b.hclConverter != nil {
-		objects := b.hclConverter.AllTypes()
-		for _, name := range sortedKeys(objects) {
-			obj := objects[name]
-			if !reachable[obj] {
-				continue
-			}
-			// Skip entity types already written above
-			if b.federation != nil {
-				isEntity := false
-				for _, entityName := range b.federation.GetEntityNames() {
-					if entityName == name {
-						isEntity = true
-						break
-					}
-				}
-				if isEntity {
-					continue
-				}
-			}
-			sb.WriteString(fmt.Sprintf("type %s {\n", name))
-			fields := obj.Fields()
-			for _, fieldName := range sortedKeys(fields) {
-				sb.WriteString(fmt.Sprintf("  %s: %s\n", fieldName, formatGraphQLType(fields[fieldName].Type)))
-			}
-			sb.WriteString("}\n\n")
-		}
-
-		// Add HCL-generated input types
-		inputs := b.hclConverter.AllInputs()
-		for _, name := range sortedKeys(inputs) {
-			input := inputs[name]
-			if !reachable[input] {
-				continue
-			}
-			sb.WriteString(fmt.Sprintf("input %s {\n", name))
-			fields := input.Fields()
-			for _, fieldName := range sortedKeys(fields) {
-				sb.WriteString(fmt.Sprintf("  %s: %s\n", fieldName, formatGraphQLType(fields[fieldName].Type)))
-			}
-			sb.WriteString("}\n\n")
-		}
-	}
-
-	// Enums and scalars the served fields use. A field typed by an enum or a
-	// format constraint (email, url, uuid) named a type the schema never
-	// declared, which a composing router refuses.
+	objects := map[string]*graphql.Object{}
+	inputs := map[string]*graphql.InputObject{}
 	enums := map[string]*graphql.Enum{}
 	scalars := map[string]bool{}
-	for t := range reachable {
+	for t := range reachableFrom(starts) {
 		switch typ := t.(type) {
+		case *graphql.Object:
+			if !declared[typ.Name()] {
+				objects[typ.Name()] = typ
+			}
+		case *graphql.InputObject:
+			if !declared[typ.Name()] {
+				inputs[typ.Name()] = typ
+			}
 		case *graphql.Enum:
-			enums[typ.Name()] = typ
+			if !declared[typ.Name()] {
+				enums[typ.Name()] = typ
+			}
 		case *graphql.Scalar:
-			scalars[typ.Name()] = true
+			if !declared[typ.Name()] && !isBuiltinScalar(typ.Name()) {
+				scalars[typ.Name()] = true
+			}
 		}
+	}
+
+	for _, name := range sortedKeys(objects) {
+		b.writeObjectSDL(&sb, objects[name])
+	}
+	for _, name := range sortedKeys(inputs) {
+		fields := inputs[name].Fields()
+		sb.WriteString("input " + name + " {\n")
+		for _, fieldName := range sortedKeys(fields) {
+			sb.WriteString(fmt.Sprintf("  %s: %s\n", fieldName, formatGraphQLType(fields[fieldName].Type)))
+		}
+		sb.WriteString("}\n\n")
 	}
 	for _, name := range sortedKeys(enums) {
 		values := make([]string, 0, len(enums[name].Values()))
@@ -1147,20 +1175,94 @@ func (b *SchemaBuilder) generateSDL() string {
 		sb.WriteString("}\n\n")
 	}
 
-	// Add scalar definitions: the four always declared, then any other
-	// custom scalar in use.
-	always := []string{"JSON", "DateTime", "Date", "Time"}
-	for _, name := range always {
-		sb.WriteString("scalar " + name + "\n")
+	// Scalars: without a schema file, the four Mycel always serves; then any
+	// other custom scalar a printed field uses and nothing declares.
+	if b.rawSDL == "" {
+		for _, name := range alwaysDeclaredScalars {
+			sb.WriteString("scalar " + name + "\n")
+			delete(scalars, name)
+		}
 	}
 	for _, name := range sortedKeys(scalars) {
-		if slices.Contains(always, name) || isBuiltinScalar(name) {
-			continue
-		}
 		sb.WriteString("scalar " + name + "\n")
 	}
 
-	return sb.String()
+	return strings.TrimRight(sb.String(), "\n") + "\n"
+}
+
+// alwaysDeclaredScalars are the custom scalars an HCL-first schema declares
+// whether or not a field uses them.
+var alwaysDeclaredScalars = []string{"JSON", "DateTime", "Date", "Time"}
+
+// writeObjectSDL prints an object type. A type declared in HCL carries its
+// federation directives, on the type and on its fields; an entity registered
+// without a declared type keeps the generic shape it is served with.
+func (b *SchemaBuilder) writeObjectSDL(sb *strings.Builder, obj *graphql.Object) {
+	name := obj.Name()
+	var schema *validate.TypeSchema
+	if b.hclConverter != nil && b.hclConverter.GetType(name) == obj {
+		schema = b.hclConverter.TypeSchema(name)
+	}
+
+	header := "type " + name
+	switch {
+	case schema != nil:
+		// A keyed type nothing resolves is a reference to an entity another
+		// subgraph owns: published as resolvable, the router would send its
+		// lookups here and get nulls back.
+		resolvable := b.federation != nil && len(b.federation.EntityKeys(name)) > 0
+		if d := typeDirectivesSDL(schema, resolvable); d != "" {
+			header += " " + d
+		}
+	case b.federation != nil:
+		for _, key := range b.federation.EntityKeys(name) {
+			header += fmt.Sprintf(" @key(fields: %q)", key.Fields)
+		}
+	}
+	sb.WriteString(header + " {\n")
+
+	fields := obj.Fields()
+	if schema == nil && b.federation != nil && len(b.federation.EntityKeys(name)) > 0 {
+		// The generic entity type has only `_json`; the key it is resolved
+		// by still has to be a field for a router to compose it.
+		sb.WriteString("  id: ID!\n")
+	}
+	for _, fieldName := range sortedKeys(fields) {
+		line := fmt.Sprintf("  %s: %s", fieldName, formatGraphQLType(fields[fieldName].Type))
+		if schema != nil {
+			for i := range schema.Fields {
+				if schema.Fields[i].Name == fieldName {
+					line += b.hclConverter.fieldDirectivesToSDL(&schema.Fields[i])
+					break
+				}
+			}
+		}
+		sb.WriteString(line + "\n")
+	}
+	sb.WriteString("}\n\n")
+}
+
+// typeDirectivesSDL prints a declared type's federation directives; a key
+// is published as not resolvable when nothing here resolves the entity. An
+// `_implements` list is not printed: nothing in HCL declares an interface,
+// and naming one the schema does not declare is a reference a router cannot
+// resolve.
+func typeDirectivesSDL(schema *validate.TypeSchema, resolvable bool) string {
+	var directives []string
+	for _, key := range schema.Keys {
+		if resolvable {
+			directives = append(directives, fmt.Sprintf("@key(fields: %q)", key))
+		} else {
+			directives = append(directives, fmt.Sprintf("@key(fields: %q, resolvable: false)", key))
+		}
+	}
+	if schema.Shareable {
+		directives = append(directives, "@shareable")
+	}
+	if schema.Inaccessible {
+		directives = append(directives, "@inaccessible")
+	}
+	return strings.Join(directives, " ")
 }
 
 // isBuiltinScalar reports whether a scalar is one GraphQL defines itself,
@@ -1173,12 +1275,11 @@ func isBuiltinScalar(name string) bool {
 	return false
 }
 
-// formatGraphQLType formats a graphql.Type to SDL string.
-// reachableTypes returns every named type the root fields reach — their
-// types, their arguments' types, and what those contain — by identity, not
+// reachableFrom returns every named type the given types reach — their
+// fields, their fields' arguments, and what those contain — by identity, not
 // by name: an object and an input can share a name, and only the one that is
 // served counts.
-func (b *SchemaBuilder) reachableTypes() map[graphql.Type]bool {
+func reachableFrom(starts []graphql.Type) map[graphql.Type]bool {
 	seen := map[graphql.Type]bool{}
 	var visit func(t graphql.Type)
 	visit = func(t graphql.Type) {
@@ -1211,13 +1312,8 @@ func (b *SchemaBuilder) reachableTypes() map[graphql.Type]bool {
 			seen[typ] = true
 		}
 	}
-	for _, fields := range []graphql.Fields{b.queryFields, b.mutationFields, b.subscriptionFields} {
-		for _, f := range fields {
-			visit(f.Type)
-			for _, a := range f.Args {
-				visit(a.Type)
-			}
-		}
+	for _, t := range starts {
+		visit(t)
 	}
 	return seen
 }

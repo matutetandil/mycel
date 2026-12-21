@@ -291,6 +291,7 @@ func parseConstraintsAndDirectives(field *validate.FieldSchema, args []hclsyntax
 var constraintNames = []string{
 	"format", "min", "max", "min_length", "max_length", "pattern", "enum",
 	"validator", "required", "description",
+	"external", "requires", "provides", "shareable", "inaccessible", "override",
 }
 
 // describeConstraint explains why a constraint produced nothing: either the
@@ -316,15 +317,11 @@ func parseFieldDirective(field *validate.FieldSchema, key string, value interfac
 		return true
 
 	case "provides":
-		if s, ok := value.(string); ok {
-			field.Provides = s
-		}
+		field.Provides = fieldSetOf(value)
 		return true
 
 	case "requires":
-		if s, ok := value.(string); ok {
-			field.Requires = s
-		}
+		field.Requires = fieldSetOf(value)
 		return true
 
 	case "shareable":
@@ -370,6 +367,25 @@ func parseFieldDirective(field *validate.FieldSchema, key string, value interfac
 	}
 
 	return false
+}
+
+// fieldSetOf reads the fields of a @requires or @provides: a string as
+// GraphQL writes it, "weight size", or a list, ["weight", "size"]. A list was
+// accepted and dropped, so the directive was not published.
+func fieldSetOf(value interface{}) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case []interface{}:
+		parts := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, " ")
+	}
+	return ""
 }
 
 // parseConstraintsFromArgs parses constraints from function arguments (legacy).

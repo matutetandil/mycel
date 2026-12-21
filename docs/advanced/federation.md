@@ -92,27 +92,25 @@ When the gateway needs to resolve a `Product` referenced from another subgraph, 
 
 ## Referencing Entities from Another Subgraph
 
-The Orders subgraph can include a `product` field that references a Product owned by the Products subgraph:
+The Orders subgraph can include a `product` field that references a Product owned by the Products subgraph. It declares Product with only its key, and gives the field that type:
 
 ```hcl
 # orders service
+type "Product" {
+  _key = "sku"                    # the key the products service resolves it by
+  sku  = string({ required = true })
+}
+
 type "Order" {
   _key = "id"
 
   id      = string({ required = true })
   user_id = string({})
-  sku     = string({})
-
-  # Reference to Product entity owned by products service
-  product = object({
-    sku       = string({ _external = true })  # @external — owned by products service
-    name      = string({ _external = true })
-    price     = number({ _external = true })
-  })
+  product = Product              # a reference to the entity
 }
 ```
 
-The gateway automatically fetches the product details from the Products subgraph and merges them into the Order response.
+Nothing in the orders service resolves a Product, so its `_service { sdl }` publishes `type Product @key(fields: "sku", resolvable: false)`: the gateway knows the reference and sends product lookups to the products service, not here. The gateway fetches the product's other fields from the Products subgraph and merges them into the Order response.
 
 ## Federation Directives
 
@@ -121,11 +119,17 @@ The gateway automatically fetches the product details from the Products subgraph
 | `_key = "id"` | `@key(fields: "id")` | Marks type as a resolvable entity |
 | `_key = "id sku"` | `@key(fields: "id sku")` | Composite key (space-separated fields) |
 | `_shareable = true` | `@shareable` | Multiple subgraphs can resolve this type |
-| `_external = true` (on field) | `@external` | Field owned by another subgraph |
-| `_requires = ["sku"]` (on field) | `@requires(fields: "sku")` | Fields needed from another subgraph before resolving this one |
-| `_provides = ["name"]` (on field) | `@provides(fields: "name")` | Fields this subgraph can provide |
 | `_inaccessible = true` | `@inaccessible` | Hidden from public schema, visible to gateway |
-| `_override = "old-service"` | `@override(from: "old-service")` | This subgraph now owns a field previously owned elsewhere |
+| `external = true` (on field) | `@external` | Field owned by another subgraph |
+| `requires = "weight"` or `["weight", "size"]` (on field) | `@requires(fields: "weight size")` | Fields needed from another subgraph before resolving this one |
+| `provides = "name"` or `["name"]` (on field) | `@provides(fields: "name")` | Fields this subgraph can provide |
+| `shareable = true` (on field) | `@shareable` | Multiple subgraphs can resolve this field |
+| `inaccessible = true` (on field) | `@inaccessible` | Hidden from public schema |
+| `override = "old-service"` (on field) | `@override(from: "old-service")` | This subgraph now owns a field previously owned elsewhere |
+
+Field directives go inside the field's constraints, with no underscore: `weight = number({ external = true })`.
+
+A type is published with its own fields and these directives, entities included. A type with `_key` that nothing in the service resolves (no flow with `entity =` or a `returns` of that type) is a reference to an entity another subgraph owns, and its key is published with `resolvable: false`.
 
 ## GraphQL Subscriptions in Federation
 

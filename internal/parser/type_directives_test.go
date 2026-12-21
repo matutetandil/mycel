@@ -142,3 +142,25 @@ func TestAFieldCanBeMovedBetweenSubgraphs(t *testing.T) {
 		t.Error("the field description was dropped")
 	}
 }
+
+func TestRequiresAndProvidesTakeAListOfFields(t *testing.T) {
+	// A list was accepted and dropped: the directive was not published and
+	// nothing said so.
+	schema := typeFrom(t, `
+  _key = "id"
+
+  id       = string
+  shipping = number({ requires = ["weight", "size"] })
+  seller   = string({ provides = ["name"] })`)
+
+	fields := map[string]*validate.FieldSchema{}
+	for i := range schema.Fields {
+		fields[schema.Fields[i].Name] = &schema.Fields[i]
+	}
+	if got := fields["shipping"].Requires; got != "weight size" {
+		t.Errorf("requires = %q, want \"weight size\"", got)
+	}
+	if got := fields["seller"].Provides; got != "name" {
+		t.Errorf("provides = %q, want \"name\"", got)
+	}
+}
