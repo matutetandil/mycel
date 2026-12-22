@@ -38,7 +38,7 @@ flow "es_search" {
     body = {
       "query" = {
         "multi_match" = {
-          "query"  = "input.query.q"
+          "query"  = "input.q" # REST query params arrive at the top level
           "fields" = ["name", "description"]
         }
       }

@@ -38,3 +38,34 @@ flow "get_reports" {
     target    = "reports"
   }
 }
+
+# POST /logs - Record a log entry
+flow "create_log" {
+  from {
+    connector = "api"
+    operation = "POST /logs"
+  }
+
+  transform {
+    message = "input.message"
+    level   = "has(input.level) ? input.level : 'info'"
+  }
+
+  to {
+    connector = "sqlite"
+    target    = "logs"
+  }
+}
+
+# GET /stats/logs - Logs per level per day, as log_rollup left them
+flow "get_log_stats" {
+  from {
+    connector = "api"
+    operation = "GET /stats/logs"
+  }
+
+  to {
+    connector = "sqlite"
+    target    = "daily_log_stats"
+  }
+}

@@ -25,3 +25,12 @@ CREATE TABLE IF NOT EXISTS reports (
     generated_at TEXT,
     created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Logs per level per day, written by the log_rollup flow. The primary key is
+-- what lets the rollup replace a day's counts instead of adding to them.
+CREATE TABLE IF NOT EXISTS daily_log_stats (
+    day   TEXT NOT NULL,
+    level TEXT NOT NULL,
+    n     INTEGER NOT NULL,
+    PRIMARY KEY (day, level)
+);

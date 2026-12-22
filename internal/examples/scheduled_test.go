@@ -2,9 +2,13 @@ package examples
 
 import (
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -119,4 +123,70 @@ func countRows(t *testing.T, database, table string) int {
 		return 0
 	}
 	return n
+}
+
+// The scheduled example's log rollup (#191): a step query the database runs
+// (INSERT ... SELECT ... ON CONFLICT), with its window computed in
+// cel_params. A scheduled flow has no input, so in params the window was the
+// text of its expression; and in SQLite a time bound as a parameter was text
+// with a space where the rows have a T.
+func TestTheScheduledExampleRollsUpTheDaysLogs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starting services")
+	}
+
+	source := t.TempDir()
+	if err := copyTree(repoPath("examples", "scheduled"), source); err != nil {
+		t.Fatalf("copying the example: %v", err)
+	}
+	_ = filepath.Walk(source, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".mycel") {
+			return nil
+		}
+		text, readErr := os.ReadFile(path)
+		if readErr != nil || !everyFiveMinutes.Match(text) {
+			return nil
+		}
+		return os.WriteFile(path, everyFiveMinutes.ReplaceAll(text, []byte("@every 1s")), 0o644)
+	})
+
+	svc := startDir(t, source, "scheduled")
+	port := svc.ports[3000]
+	for _, level := range []string{"info", "info", "error"} {
+		status, answer := svc.run(t, `curl -X POST http://localhost:`+strconv.Itoa(port)+`/logs -H "Content-Type: application/json" -d '{"message":"m","level":"`+level+`"}'`)
+		if status >= 300 {
+			t.Fatalf("POST /logs answered %d: %s", status, answer)
+		}
+	}
+
+	want := `[{"day":"` + time.Now().UTC().Format("2006-01-02") + `","level":"error","n":1},{"day":"` +
+		time.Now().UTC().Format("2006-01-02") + `","level":"info","n":2}]`
+	var answer string
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		_, answer = svc.run(t, `curl "http://localhost:`+strconv.Itoa(port)+`/stats/logs?sort=level"`)
+		if sameRows(answer, want) {
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	t.Log(svc.tail())
+	t.Fatalf("GET /stats/logs = %s, want %s", answer, want)
+}
+
+// sameRows compares two JSON row lists whatever the order of rows or keys.
+func sameRows(got, want string) bool {
+	var a, b []map[string]interface{}
+	if json.Unmarshal([]byte(got), &a) != nil || json.Unmarshal([]byte(want), &b) != nil || len(a) != len(b) {
+		return false
+	}
+	key := func(rows []map[string]interface{}) []string {
+		out := make([]string, len(rows))
+		for i, r := range rows {
+			out[i] = fmt.Sprint(r["day"], r["level"], r["n"])
+		}
+		sort.Strings(out)
+		return out
+	}
+	return strings.Join(key(a), "|") == strings.Join(key(b), "|")
 }

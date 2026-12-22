@@ -875,7 +875,7 @@ func parseStepBlock(block *hcl.Block, ctx *hcl.EvalContext) (*flow.StepConfig, e
 				for key, value := range values {
 					step.Input[key] = value
 				}
-			case "params", "body", "headers":
+			case "params", "cel_params", "body", "headers":
 				values, err := parseParamsBlock(nested.AsHCLBlock(), ctx)
 				if err != nil {
 					return nil, fmt.Errorf("step %s error: %w", nested.Type, err)

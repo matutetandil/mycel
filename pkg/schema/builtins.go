@@ -199,6 +199,7 @@ func StepSchema() Block {
 			{Name: "operation", Doc: "Operation to execute", Type: TypeString},
 			{Name: "target", Doc: "Target resource", Type: TypeString},
 			{Name: "query", Doc: "SQL query", Type: TypeString},
+			{Name: "cel_params", Doc: "Named values that are always CEL, evaluated per request and bound keeping their type (a timestamp stays a time); params keeps its rule — an expression only when it mentions input. or step.", Type: TypeMap},
 			{Name: "when", Doc: "CEL condition for conditional execution", Type: TypeString},
 			{Name: "timeout", Doc: "Timeout duration (e.g., 5s)", Type: TypeDuration},
 			{Name: "on_error", Doc: "Error handling: fail, skip, or default", Type: TypeString, Values: []string{"fail", "skip", "default"}},

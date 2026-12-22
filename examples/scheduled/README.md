@@ -4,7 +4,7 @@ Demonstrates scheduled (cron) flows running alongside a REST API in a single Myc
 
 ## What This Example Does
 
-- Runs three scheduled jobs on different schedules
+- Runs four scheduled jobs on different schedules
 - Exposes a REST API on port 3000 to query job results
 - Stores all data in a local SQLite database
 - Shows that scheduled flows and API flows coexist naturally
@@ -16,6 +16,7 @@ Demonstrates scheduled (cron) flows running alongside a REST API in a single Myc
 | `cleanup_old_logs` | Daily at 3:00 AM | Deletes log entries older than 30 days |
 | `health_ping` | Every 5 minutes | Inserts a heartbeat record |
 | `weekly_report` | Mondays at 9:00 AM | Queries log stats and writes a report row |
+| `log_rollup` | Every 5 minutes | Counts today's logs per level into `daily_log_stats`, in the database (`INSERT ... SELECT ... ON CONFLICT`) |
 
 ## Quick Start
 
@@ -56,6 +57,24 @@ curl http://localhost:3000/reports
 ```bash
 curl http://localhost:3000/logs
 ```
+
+### 4. Record logs and watch the rollup count them (up to 5 minutes)
+
+```bash
+curl -X POST http://localhost:3000/logs \
+  -H "Content-Type: application/json" \
+  -d '{"message": "disk almost full", "level": "error"}'
+
+curl http://localhost:3000/stats/logs
+```
+
+Once `log_rollup` has run:
+
+```json
+[{"day":"2026-12-22","level":"error","n":1}]
+```
+
+The database does the counting, and the upsert replaces the day's row on every run instead of adding to it. Its window is computed in `cel_params`, which are always CEL and keep their type: a scheduled flow has no input, so in `params` the window would be the text of the expression. The `lock` keeps two replicas from running it at once (give it a `redis` storage when there is more than one).
 
 ## File Structure
 

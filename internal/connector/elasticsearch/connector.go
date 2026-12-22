@@ -113,6 +113,10 @@ func (c *Connector) Read(ctx context.Context, query connector.Query) (*connector
 	}
 }
 
+// QueriesWithBody reports that a read's body is the search or aggregation
+// body (implements connector.BodyQueryReader).
+func (c *Connector) QueriesWithBody() bool { return true }
+
 // Write executes a write operation against Elasticsearch.
 // Supported operations: index, update, delete, bulk.
 func (c *Connector) Write(ctx context.Context, data *connector.Data) (*connector.Result, error) {
@@ -283,7 +287,21 @@ func (c *Connector) aggregate(ctx context.Context, index string, query connector
 	}
 	defer resp.Body.Close()
 
-	return parseSearchResponse(resp)
+	result, err := parseSearchResponse(resp)
+	if err != nil {
+		return nil, err
+	}
+
+	// What an aggregation answers is its aggregations, not the hits (size 0
+	// leaves none). They were put in Metadata, which a step and a read flow
+	// never look at, so the answer was an empty list. They are the row now:
+	// step.stats.by_store.buckets.
+	aggregations, _ := result.Metadata["aggregations"].(map[string]interface{})
+	if aggregations == nil {
+		aggregations = map[string]interface{}{}
+	}
+	result.Rows = []map[string]interface{}{aggregations}
+	return result, nil
 }
 
 // indexDocument indexes (creates or replaces) a document.

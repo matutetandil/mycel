@@ -86,6 +86,7 @@ func ValidateFlowSchemas(config *parser.Configuration, reg *schema.Registry) []e
 	errs = append(errs, validateRawQueries(config, reg, byName)...)
 	errs = append(errs, validateWritePolicy(config, reg, byName)...)
 	errs = append(errs, validatePipelines(config, reg, byName)...)
+	errs = append(errs, validateCELParams(config, byName)...)
 
 	sort.Slice(errs, func(i, j int) bool { return errs[i].Error() < errs[j].Error() })
 	return errs
@@ -671,6 +672,74 @@ func validatePipelines(
 			if _, has := to.ConnectorParams["pipeline"]; has {
 				errs = append(errs, fmt.Errorf(
 					"%s: to block #%d sets \"pipeline\", which reads, but the flow has several destinations and those are written — run the pipeline in a step",
+					owner, i+1))
+			}
+		}
+	}
+	return errs
+}
+
+// validateCELParams checks cel_params (#191): every value is a CEL
+// expression, so it is written as a string; a name is not given twice, in
+// params and in cel_params; and a destination carries them only where they
+// are read — a read (a raw query's parameters, a search body, a pipeline).
+// On a destination that writes nothing reads them, and a file saying "since
+// yesterday" would write with no window at all.
+func validateCELParams(config *parser.Configuration, byName map[string]*connectorRef) []error {
+	var errs []error
+
+	check := func(owner, where string, params, celParams map[string]interface{}) {
+		names := make([]string, 0, len(celParams))
+		for name := range celParams {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if _, isText := celParams[name].(string); !isText {
+				errs = append(errs, fmt.Errorf(
+					"%s: %s: cel_params %s is not an expression; every value in cel_params is CEL, written as a string — a constant goes in params",
+					owner, where, name))
+			}
+			if _, both := params[name]; both {
+				errs = append(errs, fmt.Errorf(
+					"%s: %s: %s is in both params and cel_params; give it once", owner, where, name))
+			}
+		}
+	}
+
+	for _, f := range config.Flows {
+		if f == nil {
+			continue
+		}
+		owner := fmt.Sprintf("flow %q", f.Name)
+		for _, step := range f.Steps {
+			if step == nil {
+				continue
+			}
+			if cel := step.GetCELParams(); len(cel) > 0 {
+				check(owner, fmt.Sprintf("step %q", step.Name), step.GetParams(), cel)
+			}
+		}
+		if f.To != nil {
+			if cel := f.To.GetCELParams(); len(cel) > 0 {
+				check(owner, "to block", f.To.GetParams(), cel)
+				sourceType := ""
+				if f.From != nil {
+					if ref, ok := byName[f.From.GetConnector()]; ok {
+						sourceType = ref.Type
+					}
+				}
+				if !resolveIntent(f, sourceType).IsRead() {
+					errs = append(errs, fmt.Errorf(
+						"%s: to block sets cel_params, which a destination reads only when the flow reads (a query's parameters, a search body, a pipeline); this flow writes — compute the values in the transform",
+						owner))
+				}
+			}
+		}
+		for i, to := range f.MultiTo {
+			if to != nil && len(to.GetCELParams()) > 0 {
+				errs = append(errs, fmt.Errorf(
+					"%s: to block #%d sets cel_params, which a destination reads only when the flow reads; with several destinations the flow writes — compute the values in the transform",
 					owner, i+1))
 			}
 		}

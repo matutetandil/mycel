@@ -311,6 +311,14 @@ func (s *StepConfig) GetHeaders() map[string]interface{} {
 	return getMapParam(s.ConnectorParams, "headers", nil)
 }
 
+// GetCELParams returns the step's cel_params (#191): named values that are
+// always CEL expressions, evaluated per request and bound keeping their type,
+// beside params, whose strings are expressions only when they mention input.
+// or step.
+func (s *StepConfig) GetCELParams() map[string]interface{} {
+	return getMapParam(s.ConnectorParams, "cel_params", nil)
+}
+
 // GetPipeline returns the aggregation pipeline the step runs (#190), as
 // written: a list of single-key stage maps, or nil when there is none.
 func (s *StepConfig) GetPipeline() interface{} {
@@ -672,6 +680,18 @@ func (t *ToConfig) GetTTL() string {
 // written: the values are CEL expressions or constants, evaluated per write.
 func (t *ToConfig) GetHeaders() map[string]interface{} {
 	return getMapParam(t.ConnectorParams, "headers", nil)
+}
+
+// GetCELParams returns the destination's cel_params (#191), as written:
+// every value is a CEL expression.
+func (t *ToConfig) GetCELParams() map[string]interface{} {
+	return getMapParam(t.ConnectorParams, "cel_params", nil)
+}
+
+// GetBody returns the destination's body, as written. On a read it is the
+// query the connector sends (an Elasticsearch search or aggregation).
+func (t *ToConfig) GetBody() map[string]interface{} {
+	return getMapParam(t.ConnectorParams, "body", nil)
 }
 
 // GetPipeline returns the aggregation pipeline the destination runs (#190),

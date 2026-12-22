@@ -134,6 +134,7 @@ func (MongoDBSchema) TargetSchema() *schema.Block {
 			{Name: "on_conflict", Doc: "What to do when the record is already there", Type: schema.TypeString,
 				Values: []string{"update", "replace", "skip", "error"}},
 			{Name: "ttl", Doc: "How long a written record stays (\"30d\", \"12h\"); Mongo expires it through a TTL index Mycel creates", Type: schema.TypeString},
+			{Name: "cel_params", Doc: "Named values that are always CEL, bound keeping their type; read when the flow reads", Type: schema.TypeMap},
 			{Name: "pipeline", Doc: "Aggregation pipeline run against the collection: a list of single-key stages ({ \"$match\" = { … } }); \":name\" binds a param; ending in $merge or $out it writes on the server and returns nothing", Type: schema.TypeList},
 		},
 	}
@@ -174,6 +175,7 @@ func dbTargetSchema() *schema.Block {
 		Attrs: []schema.Attr{
 			{Name: "target", Doc: "Table name", Type: schema.TypeString},
 			{Name: "query", Doc: "Raw SQL query", Type: schema.TypeString},
+			{Name: "cel_params", Doc: "Named parameters that are always CEL, bound keeping their type; read when the flow reads", Type: schema.TypeMap},
 		},
 	}
 }

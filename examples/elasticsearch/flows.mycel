@@ -93,3 +93,30 @@ flow "count_active" {
     operation = "count"
   }
 }
+
+# Products per category from a price up, counted by Elasticsearch. The body is
+# sent as the aggregation; ":min_price" is bound from cel_params, which are
+# always CEL and keep their type (a number here, not the query string's text).
+flow "products_by_category" {
+  from {
+    connector = "api"
+    operation = "GET /products/by-category"
+  }
+
+  step "counts" {
+    connector = "es"
+    operation = "aggregate"
+    target    = "products"
+    body = {
+      query = { range = { price = { gte = ":min_price" } } }
+      aggs  = { by_category = { terms = { field = "category.keyword" } } }
+    }
+    cel_params = {
+      min_price = "has(input.min_price) ? double(input.min_price) : 0.0"
+    }
+  }
+
+  response {
+    categories = "step.counts.by_category.buckets"
+  }
+}
