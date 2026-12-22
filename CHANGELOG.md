@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.20.0] - 2026-12-22
+
 ### Added
 
 - **Aggregation pipelines against MongoDB** (#190). A `step`, or the `to` of a read flow, takes `pipeline = [{ "$match" = { … } }, { "$group" = { … } }, …]` and the server runs it. `":name"` in a stage is bound to the param of that name keeping its type, so a CEL timestamp arrives as a BSON date; in a block with a pipeline every string in `params` is CEL, which lets a scheduled flow compute its window from `now()`. A pipeline ending in `$merge` or `$out` writes on the server and leaves the step with nothing; otherwise the rows are the step's value or the flow's response. A `$sort` on several fields is written as a list so its order holds. A destination with a pipeline is a read whatever triggered the flow. `mycel validate` checks the stage shape, that the connector is mongodb, that nothing else (`query_filter`, `operation`, …) sits beside it, and that a step's placeholders are all defined. The connector's `Aggregate` method, which nothing called, is gone. The mongodb example has a daily rollup with `when` + `lock`.
