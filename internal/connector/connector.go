@@ -128,6 +128,14 @@ type Query struct {
 	Pipeline []map[string]interface{}
 }
 
+// BodyQueryReader is a Reader whose query is a document sent as written —
+// Elasticsearch's search and aggregation bodies. A read step's or a read
+// flow's `body` reaches it as Query.RawQuery.
+type BodyQueryReader interface {
+	Reader
+	QueriesWithBody() bool
+}
+
 // Data represents a write operation specification.
 type Data struct {
 	// Target is the resource to write to (table name, collection, endpoint, topic, etc.).

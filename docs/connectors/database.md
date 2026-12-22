@@ -249,6 +249,50 @@ On a read flow's destination the pipeline replaces the filter: `query_filter`, `
 
 `mycel validate` checks the stage shape, that the connector runs pipelines (`mongodb` does), and that every `:name` in a step's pipeline is one of its params. A `$group` over a large collection is allowed to spill to disk on the server.
 
+## Rollups in SQL
+
+The same job as a MongoDB `$merge` is one statement in SQL: `INSERT ... SELECT ... GROUP BY`, with the database's own upsert so that running it again replaces the day rather than adding to it. A step's `query` runs it, and `cel_params` computes its window:
+
+```hcl
+flow "daily_rollup" {
+  when = "@daily"
+
+  lock {
+    storage { driver = "memory" }    # "redis" with more than one replica
+    key     = "'daily_rollup'"
+    timeout = "10m"
+  }
+
+  step "rollup" {
+    connector = "db"
+    query     = <<-SQL
+      INSERT INTO daily_stats (day, store, event, n)
+      SELECT DATE(received_at), store, event, COUNT(*)
+      FROM client_events
+      WHERE received_at >= :since AND received_at < :until
+      GROUP BY 1, 2, 3
+      ON CONFLICT (day, store, event) DO UPDATE SET n = excluded.n
+    SQL
+    cel_params = {
+      until = "timestamp(format_date(now(), 'YYYY-MM-DD') + 'T00:00:00Z')"
+      since = "timestamp(format_date(now(), 'YYYY-MM-DD') + 'T00:00:00Z') - duration('24h')"
+    }
+  }
+}
+```
+
+**`cel_params`** are named parameters that are always CEL. `params` evaluates a string only when it mentions `input.` or `step.`, so a scheduled flow, which has no input, could not compute a window there: `"timestamp(now())"` went to the database as that text. Everything in `cel_params` is an expression (a literal goes in single quotes), and its value keeps its type: a timestamp is bound as a time. A name goes in one of the two, never both. On a destination, `cel_params` is read only when the flow reads (a query's parameters, a search body, a pipeline); on one that writes, `mycel validate` refuses it.
+
+| Database | Upsert clause | How a time is bound |
+|----------|---------------|---------------------|
+| PostgreSQL | `ON CONFLICT (...) DO UPDATE SET n = excluded.n` | as a timestamp; compare against `timestamptz`/`timestamp` columns |
+| MySQL | `ON DUPLICATE KEY UPDATE n = VALUES(n)` | as a `DATETIME` |
+| SQLite | `ON CONFLICT (...) DO UPDATE SET n = excluded.n` | as ISO-8601 text in UTC (`2026-12-21T00:00:00Z`) |
+
+SQLite has no date type: a date column is text and compares as text. A time is written the way `now()` writes one, so a window compares correctly against what flows stored. Before 3.20.0 it was written with a space instead of the `T`, and a window inside one day matched nothing.
+
+The statement runs through the step like any query, and a write answers no rows, so `step.rollup` is `null`.
+
 ## Transactional writes
 
 To write several statements **atomically** on a single pinned connection (with

@@ -49,3 +49,39 @@ flow "weekly_report" {
     target    = "reports"
   }
 }
+
+# Count today's logs per level into daily_log_stats - runs every 5 minutes.
+# The database does the counting (INSERT ... SELECT ... GROUP BY) and the
+# upsert replaces the day's row on every run. cel_params are always CEL and
+# keep their type, so the window is computed from now() even though a
+# scheduled flow has no input. The lock keeps two replicas from running it
+# at once; with more than one, give it a redis storage.
+flow "log_rollup" {
+  when = "@every 5m"
+
+  lock {
+    storage {
+      driver = "memory"
+    }
+    key     = "'log_rollup'"
+    timeout = "1m"
+  }
+
+  step "rollup" {
+    connector = "sqlite"
+    # created_at is written by SQLite (CURRENT_TIMESTAMP, with a space) and
+    # the window by Mycel (ISO-8601, with a T): datetime() reads both.
+    query = <<-SQL
+      INSERT INTO daily_log_stats (day, level, n)
+      SELECT date(created_at), level, COUNT(*)
+      FROM logs
+      WHERE datetime(created_at) >= datetime(:since) AND datetime(created_at) < datetime(:until)
+      GROUP BY date(created_at), level
+      ON CONFLICT (day, level) DO UPDATE SET n = excluded.n
+    SQL
+    cel_params = {
+      since = "timestamp(format_date(now(), 'YYYY-MM-DD') + 'T00:00:00Z')"
+      until = "timestamp(format_date(now(), 'YYYY-MM-DD') + 'T00:00:00Z') + duration('24h')"
+    }
+  }
+}

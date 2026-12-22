@@ -73,6 +73,20 @@ Count products:
 curl http://localhost:3000/products/count
 ```
 
+Products per category, from a price up. The step's `body` is the aggregation Elasticsearch runs, and its buckets are the step's value:
+
+```bash
+curl -X POST http://localhost:3000/products \
+  -H "Content-Type: application/json" \
+  -d '{"id": "kb1", "name": "Mechanical Keyboard", "category": "keyboards", "price": 89.0}'
+
+curl "http://localhost:3000/products/by-category?min_price=20"
+```
+
+```json
+{"categories": [{"key": "keyboards", "doc_count": 1}]}
+```
+
 ## Operations
 
 | Operation | Direction | Description |

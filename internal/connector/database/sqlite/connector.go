@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/matutetandil/mycel/v3/internal/connector"
 	"github.com/matutetandil/mycel/v3/internal/connector/database"
@@ -106,6 +107,8 @@ func (c *Connector) Read(ctx context.Context, query connector.Query) (*connector
 		sqlQuery, args = c.buildSelectQuery(query)
 	}
 
+	args = textTimes(args)
+
 	c.logger.Debug("Executing query",
 		slog.String("sql", sqlQuery),
 		slog.Any("args", args),
@@ -188,6 +191,8 @@ func (c *Connector) Write(ctx context.Context, data *connector.Data) (*connector
 			return nil, fmt.Errorf("unsupported operation: %s", data.Operation)
 		}
 	}
+
+	args = textTimes(args)
 
 	c.logger.Debug("Executing write",
 		slog.String("sql", sqlQuery),
@@ -436,5 +441,43 @@ func (c *Connector) DB() *sql.DB {
 // same problem for every driver, and each of them used to carry its own copy
 // that knew only about string literals. See connector.BindNamedParams.
 func (c *Connector) parseNamedParams(sql string, params map[string]interface{}) (string, []interface{}, error) {
-	return connector.BindNamedParams(sql, params, connector.SQLiteDialect)
+	query, args, err := connector.BindNamedParams(sql, params, connector.SQLiteDialect)
+	return query, textTimes(args), err
+}
+
+// timeText is how a time is written to SQLite: ISO-8601 in UTC, the form
+// now() produces and SQLite's own date functions read.
+const timeText = "2006-01-02T15:04:05Z"
+
+// textTimes writes every time argument as ISO-8601 text in UTC (#191).
+//
+// SQLite has no date type: a date column holds text and compares as text. A
+// time.Time argument was written by the driver as "2026-12-21 00:00:00
+// +0000 UTC", with a space where now() — which is what flows store — writes
+// a "T". "2026-12-21T…" sorts after every "2026-12-21 …", so a window
+// computed in cel_params matched nothing, or everything, and the rollup
+// summarised the wrong rows without saying so. Sub-second precision is kept
+// when there is any.
+func textTimes(args []interface{}) []interface{} {
+	for i, arg := range args {
+		var t time.Time
+		switch typed := arg.(type) {
+		case time.Time:
+			t = typed
+		case *time.Time:
+			if typed == nil {
+				continue
+			}
+			t = *typed
+		default:
+			continue
+		}
+		t = t.UTC()
+		if t.Nanosecond() == 0 {
+			args[i] = t.Format(timeText)
+		} else {
+			args[i] = t.Format(time.RFC3339Nano)
+		}
+	}
+	return args
 }

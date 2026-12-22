@@ -2534,11 +2534,38 @@ func (h *FlowHandler) handleRead(ctx context.Context, input map[string]interface
 		}
 	}
 
+	// cel_params on the destination (#191): always CEL, typed, and laid over
+	// the filters — which for a raw query are its named parameters.
+	if cel := h.Config.To.GetCELParams(); len(cel) > 0 && h.Config.To.GetPipeline() == nil {
+		evaluated, err := h.evaluateCELParams(ctx, "to block", cel, input, nil)
+		if err != nil {
+			return nil, err
+		}
+		for key, val := range evaluated {
+			query.Filters[key] = val
+		}
+	}
+
+	// A connector whose query is a document (Elasticsearch) takes the body
+	// as it, with ":name" bound from the params and the request.
+	if body := h.Config.To.GetBody(); len(body) > 0 && readsBody(dest) {
+		bound, err := h.mergeCELParams(ctx, "to block", h.Config.To.GetParams(), h.Config.To.GetCELParams(), input, nil)
+		if err != nil {
+			return nil, err
+		}
+		rawQuery, err := h.resolveQueryBody(ctx, "to block", body, bound, input, nil)
+		if err != nil {
+			return nil, err
+		}
+		query.RawQuery = rawQuery
+	}
+
 	// An aggregation pipeline on the destination (#190) replaces the filters:
 	// what it reads is what its stages say, with ":name" bound from its
 	// params or, failing that, from the request.
 	if h.Config.To.GetPipeline() != nil {
-		stages, err := h.pipelineQuery(ctx, "to block", h.Config.To.GetPipeline(), h.Config.To.GetParams(), input, nil)
+		stages, err := h.pipelineQuery(ctx, "to block", h.Config.To.GetPipeline(),
+			mergeRaw(h.Config.To.GetParams(), h.Config.To.GetCELParams()), input, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -4067,6 +4094,12 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 		if err != nil {
 			return nil, err
 		}
+		// And cel_params (#191), which are always expressions and keep the
+		// type they evaluate to: a timestamp is bound as a time.
+		params, err = h.mergeCELParams(ctx, "step "+step.Name, params, step.GetCELParams(), input, stepResults)
+		if err != nil {
+			return nil, err
+		}
 
 		// And the body the same way. It was passed through as written, so the
 		// documented form — body = { items = "step.cart.items" } — sent that
@@ -4138,6 +4171,18 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 					Target:    step.GetTarget(),
 					Operation: step.GetOperation(),
 					Filters:   params,
+				}
+				// A connector whose query is a document (Elasticsearch)
+				// takes the body as it. It was evaluated above for the
+				// connectors that send it, which is not what a search
+				// needs: there it was dropped, and the search ran without
+				// its query — every document in the index (#191).
+				if len(step.GetBody()) > 0 && readsBody(conn) {
+					rawQuery, err := h.resolveQueryBody(ctx, "step "+step.Name, step.GetBody(), params, input, stepResults)
+					if err != nil {
+						return nil, err
+					}
+					query.RawQuery = rawQuery
 				}
 				readResult, err := meteredRead(ctx, reader, query)
 				if err != nil {

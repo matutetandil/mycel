@@ -392,9 +392,9 @@ if command -v go > /dev/null 2>&1; then
   run_go_tests "auth stores against postgres and mysql" \
     ./internal/auth/ 'AccountsInPostgres|AccountsInMySQL|SessionsInMySQL|RevokedTokensInMySQL'
   run_go_tests "reading and writing against postgres" \
-    ./internal/connector/database/postgres/ 'PostgresRoundTrip|CastIsNotAParameter'
+    ./internal/connector/database/postgres/ 'PostgresRoundTrip|CastIsNotAParameter|PostgresRollupMergesTheDay'
   run_go_tests "reading and writing against mysql" \
-    ./internal/connector/database/mysql/ 'MySQLRoundTrip|WriteWithItsOwnSQL'
+    ./internal/connector/database/mysql/ 'MySQLRoundTrip|WriteWithItsOwnSQL|MySQLRollupMergesTheDay'
   run_go_tests "a redis queue goes where its url says" \
     ./internal/connector/mq/ 'RedisURLIsWhere'
   run_go_tests "a rabbitmq dead letter queue" \
@@ -448,6 +448,11 @@ if command -v go > /dev/null 2>&1; then
   # moved to today, the two knobs it exposes, so the merge is seen happening.
   run_go_tests "the mongodb rollup example summarises the day" \
     ./internal/examples/ 'TestTheMongoRollupExampleSummarisesTheDay'
+
+  # The elasticsearch example's search and aggregation (#191): a read step's
+  # body is the query, and an aggregation answers with its buckets.
+  run_go_tests "the elasticsearch example searches and aggregates with its body" \
+    ./internal/examples/ 'TestTheElasticsearchExampleSearchesAndAggregatesWithItsBody'
 
   # The CDC example has no commands to run — it is a source. So the row is
   # written to the database it watches and the event it should have become is

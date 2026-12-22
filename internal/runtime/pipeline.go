@@ -165,12 +165,12 @@ func bindPipeline(stages []map[string]interface{}, params, input map[string]inte
 	return out, nil
 }
 
-// evaluatePipelineParams evaluates the params of a block that runs a
+// evaluateCELParams evaluates the params of a block that runs a
 // pipeline. Every string is a CEL expression — a literal is written in single
 // quotes — because these are values computed for the query: a scheduled
 // rollup has no input to mention, and its window comes from now(). Other
 // values (numbers, booleans) are taken as written.
-func (h *FlowHandler) evaluatePipelineParams(
+func (h *FlowHandler) evaluateCELParams(
 	ctx context.Context,
 	where string,
 	params map[string]interface{},
@@ -192,7 +192,7 @@ func (h *FlowHandler) evaluatePipelineParams(
 		}
 		result, err := h.Transformer.EvaluateExpressionWithSteps(ctx, input, stepResults, text)
 		if err != nil {
-			return nil, fmt.Errorf("%s: pipeline param %s: %w", where, key, err)
+			return nil, fmt.Errorf("%s: param %s: %w", where, key, err)
 		}
 		out[key] = result
 	}
@@ -212,7 +212,7 @@ func (h *FlowHandler) pipelineQuery(
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", where, err)
 	}
-	values, err := h.evaluatePipelineParams(ctx, where, params, input, stepResults)
+	values, err := h.evaluateCELParams(ctx, where, params, input, stepResults)
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +238,7 @@ func (h *FlowHandler) runPipelineStep(
 		return nil, fmt.Errorf("connector %s cannot run a pipeline", step.Connector)
 	}
 	where := fmt.Sprintf("step %s", step.Name)
-	stages, err := h.pipelineQuery(ctx, where, step.GetPipeline(), step.GetParams(), input, stepResults)
+	stages, err := h.pipelineQuery(ctx, where, step.GetPipeline(), mergeRaw(step.GetParams(), step.GetCELParams()), input, stepResults)
 	if err != nil {
 		return nil, err
 	}

@@ -929,6 +929,10 @@ step "NAME" {
   query     = "SELECT * FROM users WHERE id = ?"
   target    = "users"
   params    = [input.id]
+  # Always CEL, bound keeping their type (a timestamp stays a time), laid
+  # over params. params evaluates a string only when it mentions input. or
+  # step.; this is for values a scheduled flow computes from now().
+  cel_params = { since = "timestamp(now()) - duration('24h')" }
   body      = { key = "value" }
   # Request headers for this call, as CEL expressions or constants. Honoured
   # by http, graphql client and soap connectors; they win over the

@@ -32,6 +32,8 @@ func (ElasticsearchSchema) TargetSchema() *schema.Block {
 		Open: true,
 		Attrs: []schema.Attr{
 			{Name: "operation", Doc: "Elasticsearch operation", Type: schema.TypeString, Values: []string{"index", "bulk", "delete"}},
+			{Name: "body", Doc: "On a read, the search or aggregation body sent as written; \":name\" binds a param, \"input.x\" is evaluated", Type: schema.TypeMap},
+			{Name: "cel_params", Doc: "Named values that are always CEL, bound keeping their type; read when the flow reads", Type: schema.TypeMap},
 		},
 	}
 }
