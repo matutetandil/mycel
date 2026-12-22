@@ -311,6 +311,15 @@ func (s *StepConfig) GetHeaders() map[string]interface{} {
 	return getMapParam(s.ConnectorParams, "headers", nil)
 }
 
+// GetPipeline returns the aggregation pipeline the step runs (#190), as
+// written: a list of single-key stage maps, or nil when there is none.
+func (s *StepConfig) GetPipeline() interface{} {
+	if s == nil || s.ConnectorParams == nil {
+		return nil
+	}
+	return s.ConnectorParams["pipeline"]
+}
+
 // FromConfig defines the flow source.
 type FromConfig struct {
 	// Connector is the source connector name.
@@ -663,6 +672,15 @@ func (t *ToConfig) GetTTL() string {
 // written: the values are CEL expressions or constants, evaluated per write.
 func (t *ToConfig) GetHeaders() map[string]interface{} {
 	return getMapParam(t.ConnectorParams, "headers", nil)
+}
+
+// GetPipeline returns the aggregation pipeline the destination runs (#190),
+// as written, or nil when there is none. A destination with one is read.
+func (t *ToConfig) GetPipeline() interface{} {
+	if t == nil || t.ConnectorParams == nil {
+		return nil
+	}
+	return t.ConnectorParams["pipeline"]
 }
 
 // ValidateConfig holds validation configuration.

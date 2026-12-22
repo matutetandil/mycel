@@ -1,0 +1,106 @@
+# Aggregation pipelines
+#
+# Raw events are kept for a year and summarised once a day into a collection
+# that is kept for good. The summary is computed and written inside MongoDB:
+# the pipeline ends in $merge, so not one event travels through the service.
+
+# Record an event. received_at is a timestamp, so MongoDB stores a date —
+# which is what a pipeline matching on dates needs (text would never match).
+flow "record_event" {
+  from {
+    connector = "api"
+    operation = "POST /events"
+  }
+  transform {
+    store       = "input.store"
+    page        = "input.page"
+    event       = "input.event"
+    received_at = "timestamp(now())"
+  }
+  to {
+    connector = "mongo"
+    target    = "client_events"
+    ttl       = "365d"
+  }
+}
+
+# Events per page for one store over the last 24 hours. A pipeline without
+# $merge or $out answers with its rows. ":store" is the path parameter; a
+# pipeline's params are all CEL.
+flow "store_stats" {
+  from {
+    connector = "api"
+    operation = "GET /stats/:store"
+  }
+  to {
+    connector = "mongo"
+    target    = "client_events"
+    pipeline = [
+      { "$match" = { store = ":store", received_at = { "$gte" = ":since" } } },
+      { "$group" = { _id = { page = "$page", event = "$event" }, n = { "$sum" = 1 } } },
+      { "$sort" = [{ n = -1 }, { _id = 1 }] },
+    ]
+    params = {
+      since = "timestamp(now()) - duration('24h')"
+    }
+  }
+}
+
+# Yesterday's events, grouped and merged into daily_stats. Running it again
+# replaces the day's rows rather than adding to them. The lock keeps two
+# replicas from running it at the same time; with more than one pod, give it
+# a redis storage.
+flow "daily_rollup" {
+  when = env("ROLLUP_SCHEDULE", "@daily")
+
+  lock {
+    storage {
+      driver = "memory"
+    }
+    key     = "'daily_rollup'"
+    timeout = "10m"
+  }
+
+  step "rollup" {
+    connector = "mongo"
+    target    = "client_events"
+    pipeline = [
+      { "$match" = { received_at = { "$gte" = ":since", "$lt" = ":until" } } },
+      { "$group" = {
+        _id = {
+          day   = { "$dateToString" = { format = "%Y-%m-%d", date = "$received_at" } }
+          store = "$store"
+          page  = "$page"
+          event = "$event"
+        }
+        n = { "$sum" = 1 }
+      } },
+      { "$merge" = { into = "daily_stats", on = "_id", whenMatched = "replace" } },
+    ]
+    params = {
+      # The day before today, in UTC. ROLLUP_DAYS_BACK=0 summarises today so
+      # far instead, which is how the README tries it without waiting a day.
+      since = "timestamp(format_date(now(), 'YYYY-MM-DD') + 'T00:00:00Z') - duration('${env("ROLLUP_DAYS_BACK", "1") * 24}h')"
+      until = "timestamp(format_date(now(), 'YYYY-MM-DD') + 'T00:00:00Z') - duration('${(env("ROLLUP_DAYS_BACK", "1") - 1) * 24}h')"
+    }
+  }
+}
+
+# The summary for one store, as the rollup left it. The store lives inside
+# _id, so this is a pipeline rather than a query_filter: a REST flow also
+# filters on its path parameters, and there is no top-level `store` field
+# here. A pipeline replaces the filters with its own stages.
+flow "store_daily_stats" {
+  from {
+    connector = "api"
+    operation = "GET /stats/:store/daily"
+  }
+  to {
+    connector = "mongo"
+    target    = "daily_stats"
+    pipeline = [
+      { "$match" = { "_id.store" = ":store" } },
+      { "$sort" = [{ "_id.day" = -1 }, { n = -1 }] },
+    ]
+  }
+}

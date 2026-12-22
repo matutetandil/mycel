@@ -4,6 +4,7 @@ package mongodb
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
@@ -119,6 +120,11 @@ func (c *Connector) Health(ctx context.Context) error {
 func (c *Connector) Read(ctx context.Context, query connector.Query) (*connector.Result, error) {
 	if c.db == nil {
 		return nil, fmt.Errorf("database not connected")
+	}
+
+	// An aggregation pipeline replaces the find (#190).
+	if len(query.Pipeline) > 0 {
+		return c.runPipeline(ctx, query.Target, query.Pipeline)
 	}
 
 	collection := c.db.Collection(query.Target)
@@ -283,14 +289,39 @@ func (c *Connector) convertToBSON(m map[string]interface{}) bson.M {
 			}
 		}
 
-		// Handle nested maps
-		if nested, ok := v.(map[string]interface{}); ok {
-			result[k] = c.convertToBSON(nested)
-		} else {
-			result[k] = v
-		}
+		result[k] = c.nestedBSON(v)
 	}
 	return result
+}
+
+// nestedBSON converts a value inside a document. An embedded document is
+// written with its keys sorted, because MongoDB compares embedded documents
+// field by field in order and a Go map has none: a filter, a conflict_key or
+// a unique index over an embedded document matched or not depending on the
+// order the map happened to come out in, and the same record could be stored
+// twice. Lists are converted element by element.
+func (c *Connector) nestedBSON(v interface{}) interface{} {
+	switch typed := v.(type) {
+	case map[string]interface{}:
+		converted := c.convertToBSON(typed)
+		keys := make([]string, 0, len(converted))
+		for key := range converted {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		doc := make(bson.D, 0, len(keys))
+		for _, key := range keys {
+			doc = append(doc, bson.E{Key: key, Value: converted[key]})
+		}
+		return doc
+	case []interface{}:
+		arr := make(bson.A, len(typed))
+		for i, item := range typed {
+			arr[i] = c.nestedBSON(item)
+		}
+		return arr
+	}
+	return v
 }
 
 // convertBSONToMap converts a BSON document to a regular map.
@@ -498,29 +529,4 @@ func (c *Connector) replaceOne(ctx context.Context, coll *mongo.Collection, data
 			"upserted": result.UpsertedCount,
 		},
 	}, nil
-}
-
-// Aggregate executes an aggregation pipeline.
-func (c *Connector) Aggregate(ctx context.Context, collection string, pipeline []bson.M) ([]map[string]interface{}, error) {
-	if c.db == nil {
-		return nil, fmt.Errorf("database not connected")
-	}
-
-	coll := c.db.Collection(collection)
-	cursor, err := coll.Aggregate(ctx, pipeline)
-	if err != nil {
-		return nil, fmt.Errorf("aggregate failed: %w", err)
-	}
-	defer cursor.Close(ctx)
-
-	var results []map[string]interface{}
-	for cursor.Next(ctx) {
-		var doc bson.M
-		if err := cursor.Decode(&doc); err != nil {
-			return nil, fmt.Errorf("failed to decode document: %w", err)
-		}
-		results = append(results, c.convertBSONToMap(doc))
-	}
-
-	return results, cursor.Err()
 }

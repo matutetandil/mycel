@@ -423,6 +423,10 @@ if command -v go > /dev/null 2>&1; then
     ./internal/connector/database/mysql/ 'ReadGoesToThe|ReplicaThatCannotBeReached'
   run_go_tests "mongodb write operations" \
     ./internal/connector/database/mongodb/ 'SeveralDocuments|UpdateChanges|ReplacingADocument|DeletingTakes|OperationNobody|AggregatingAnswers'
+  # Aggregation pipelines from a flow (#190): a rollup merged into its
+  # summary, rows answered, and a stage the server refuses.
+  run_go_tests "mongodb aggregation pipelines" \
+    ./internal/connector/database/mongodb/ 'DailyRollupMergesIntoItsSummary|PipelineWithoutMergeAnswers|PipelineTheServerRefuses'
   # Resolving the record that is already there, and letting the store expire
   # it: both need a server, and the TTL index is created against a real one.
   run_go_tests "mongodb conflict resolution and expiry" \
@@ -439,6 +443,11 @@ if command -v go > /dev/null 2>&1; then
   # suite; these are the rest, and nothing had ever run them.
   run_go_tests "examples that need infrastructure" \
     ./internal/examples/ 'TestTheExamplesThatNeedInfrastructureWorkWhenFollowed'
+
+  # The mongodb example's rollup (#190): its schedule shortened and its window
+  # moved to today, the two knobs it exposes, so the merge is seen happening.
+  run_go_tests "the mongodb rollup example summarises the day" \
+    ./internal/examples/ 'TestTheMongoRollupExampleSummarisesTheDay'
 
   # The CDC example has no commands to run — it is a source. So the row is
   # written to the database it watches and the event it should have become is
