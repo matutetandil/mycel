@@ -108,6 +108,36 @@ func TestConnector_Write_NotConnected(t *testing.T) {
 	}
 }
 
+func TestAnEmbeddedDocumentIsWrittenInTheSameOrderEveryTime(t *testing.T) {
+	// MongoDB compares embedded documents field by field, in order. From a Go
+	// map the order changed between calls, so a filter or a conflict_key on
+	// an embedded document matched one time and not the next, and a unique
+	// index let the same record in twice.
+	c := &Connector{}
+	payload := map[string]interface{}{
+		"key":  map[string]interface{}{"store": "nz", "day": "2026-12-22", "page": "home", "event": "view"},
+		"tags": []interface{}{map[string]interface{}{"b": 1, "a": 2, "c": 3}},
+	}
+	first, err := bson.Marshal(c.convertToBSON(payload)["key"].(bson.D))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ {
+		doc := c.convertToBSON(payload)
+		encoded, err := bson.Marshal(doc["key"].(bson.D))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(encoded) != string(first) {
+			t.Fatalf("call %d wrote the embedded document in another order", i+2)
+		}
+		tag, ok := doc["tags"].(bson.A)[0].(bson.D)
+		if !ok || tag[0].Key != "a" || tag[2].Key != "c" {
+			t.Fatalf("a document inside a list = %#v, want it ordered too", doc["tags"])
+		}
+	}
+}
+
 func TestConnector_ConvertToBSON(t *testing.T) {
 	conn := New("test", "mongodb://localhost:27017", "testdb")
 
@@ -137,8 +167,9 @@ func TestConnector_ConvertToBSON(t *testing.T) {
 				},
 			},
 			verify: func(result bson.M) bool {
-				nested, ok := result["user"].(bson.M)
-				return ok && nested["name"] == "Jane"
+				// An embedded document, keys in order (see nestedBSON).
+				nested, ok := result["user"].(bson.D)
+				return ok && len(nested) == 1 && nested[0].Key == "name" && nested[0].Value == "Jane"
 			},
 		},
 		{
@@ -334,8 +365,10 @@ func TestConnector_BuildFilter(t *testing.T) {
 				},
 			},
 			verify: func(result bson.M) bool {
-				age, ok := result["age"].(bson.M)
-				return ok && age["$gte"] == 18 && age["$lt"] == 65
+				age, ok := result["age"].(bson.D)
+				return ok && len(age) == 2 &&
+					age[0].Key == "$gte" && age[0].Value == 18 &&
+					age[1].Key == "$lt" && age[1].Value == 65
 			},
 		},
 	}

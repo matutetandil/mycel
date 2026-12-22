@@ -1968,6 +1968,14 @@ func resolveIntent(cfg *flow.Config, sourceType string) Operation {
 		operation.Method = "POST"
 	}
 
+	// A destination that runs an aggregation pipeline is read (#190), whatever
+	// triggered the flow: its stages say what it does, and one that ends in
+	// $merge writes on the server, not through the write path. A scheduled
+	// rollup is written this way.
+	if cfg.To != nil && cfg.To.GetPipeline() != nil {
+		operation.Method = "GET"
+	}
+
 	// Several destinations can only be written to: there is no one place to
 	// read an answer from, and no read path that would try. Every rule above
 	// looks at `To`, which is nil once a flow has more than one `to` (they live
@@ -2524,6 +2532,20 @@ func (h *FlowHandler) handleRead(ctx context.Context, input map[string]interface
 				query.Filters["id"] = id
 			}
 		}
+	}
+
+	// An aggregation pipeline on the destination (#190) replaces the filters:
+	// what it reads is what its stages say, with ":name" bound from its
+	// params or, failing that, from the request.
+	if h.Config.To.GetPipeline() != nil {
+		stages, err := h.pipelineQuery(ctx, "to block", h.Config.To.GetPipeline(), h.Config.To.GetParams(), input, nil)
+		if err != nil {
+			return nil, err
+		}
+		query.Operation = "AGGREGATE"
+		query.Pipeline = stages
+		query.Filters = map[string]interface{}{}
+		query.Fields = nil
 	}
 
 	readResult, readErr := trace.RecordStage(ctx, trace.StageRead, h.Config.To.GetTarget(), query.Filters, func() (interface{}, error) {
@@ -4021,6 +4043,23 @@ func (h *FlowHandler) executeStepsCore(ctx context.Context, input map[string]int
 				continue
 			}
 			return nil, fmt.Errorf("step %s: connector not found: %w", step.Name, err)
+		}
+
+		// An aggregation pipeline (#190). Its params are all CEL and are
+		// bound where the pipeline names them, so it is resolved here rather
+		// than by the params rule below. Ending in $merge or $out, it writes
+		// on the server and leaves the step with nothing.
+		if step.GetPipeline() != nil {
+			value, err := h.runPipelineStep(ctx, step, conn, input, stepResults)
+			if err != nil {
+				if absorbed, ok := h.absorbStepError(ctx, step, "pipeline failed", err); ok {
+					stepResults[step.Name] = absorbed
+					continue
+				}
+				return nil, fmt.Errorf("step %s: pipeline failed: %w", step.Name, err)
+			}
+			stepResults[step.Name] = value
+			continue
 		}
 
 		// Build params by evaluating CEL expressions if needed

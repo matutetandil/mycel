@@ -9,6 +9,7 @@ This example demonstrates MongoDB NoSQL operations.
 - Bulk updates with `UPDATE_MANY`
 - Last-write-wins per key with `conflict_key` / `on_conflict`
 - Records the store expires on its own with `ttl`
+- Aggregation pipelines (`$match`, `$group`, `$merge`) from a read flow and from a scheduled step
 - ObjectID handling
 - Connection pooling
 
@@ -16,6 +17,7 @@ This example demonstrates MongoDB NoSQL operations.
 
 - `config.mycel` - MongoDB connector configuration
 - `flows.mycel` - CRUD and query flows
+- `rollup.mycel` - events, a pipeline read, and a daily rollup merged into `daily_stats`
 
 ## Environment Variables
 
@@ -223,6 +225,37 @@ docker exec -it mongodb mongosh myapp --eval "db.payload_archive.find({}, {sku: 
 ```
 
 Mongo's TTL monitor runs about once a minute, so a document disappears shortly after its deadline rather than exactly on it.
+
+### 5c. Summarise events with a pipeline
+
+`record_event` stores an event with `received_at` as a date. `store_stats` answers with a pipeline's rows: events per page for a store over the last 24 hours. `daily_rollup` runs every day, groups yesterday's events and merges them into `daily_stats` inside MongoDB, so no event travels through the service.
+
+```bash
+curl -X POST http://localhost:3000/events \
+  -H "Content-Type: application/json" \
+  -d '{"store":"nz","page":"home","event":"view"}'
+
+curl -X POST http://localhost:3000/events \
+  -H "Content-Type: application/json" \
+  -d '{"store":"nz","page":"cart","event":"click"}'
+
+# Events per page over the last day, most first
+curl http://localhost:3000/stats/nz
+```
+
+To see the rollup without waiting for tomorrow, start the service with it running every few seconds over today:
+
+```bash
+ROLLUP_SCHEDULE="@every 5s" ROLLUP_DAYS_BACK=0 mycel start --config ./examples/mongodb
+```
+
+Then read what it merged:
+
+```bash
+curl http://localhost:3000/stats/nz/daily
+```
+
+Each run replaces the day's rows rather than adding to them.
 
 ### 6. Verify in MongoDB shell
 

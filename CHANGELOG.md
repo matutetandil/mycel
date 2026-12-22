@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Aggregation pipelines against MongoDB** (#190). A `step`, or the `to` of a read flow, takes `pipeline = [{ "$match" = { … } }, { "$group" = { … } }, …]` and the server runs it. `":name"` in a stage is bound to the param of that name keeping its type, so a CEL timestamp arrives as a BSON date; in a block with a pipeline every string in `params` is CEL, which lets a scheduled flow compute its window from `now()`. A pipeline ending in `$merge` or `$out` writes on the server and leaves the step with nothing; otherwise the rows are the step's value or the flow's response. A `$sort` on several fields is written as a list so its order holds. A destination with a pipeline is a read whatever triggered the flow. `mycel validate` checks the stage shape, that the connector is mongodb, that nothing else (`query_filter`, `operation`, …) sits beside it, and that a step's placeholders are all defined. The connector's `Aggregate` method, which nothing called, is gone. The mongodb example has a daily rollup with `when` + `lock`.
+
+### Fixed
+
+- **An embedded document written to MongoDB had its fields in a random order.** The connector built documents from Go maps, which have no order, and MongoDB compares an embedded document field by field in order. A `query_filter` matching a whole embedded document matched on some requests and not on others. A `conflict_key` on an object field, and the unique index behind it, could store the same record twice. Embedded documents, in payloads, filters, updates and pipelines, are now written with their keys sorted. Found building #190, where a `$merge` on a `$group` `_id` of several fields added the day again on every run instead of replacing it. Documents stored before this keep whatever order they were written in, so an exact match on an embedded document written by an earlier release may still miss.
+
 ## [3.19.0] - 2026-12-21
 
 ### Added

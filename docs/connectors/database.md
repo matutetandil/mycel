@@ -201,6 +201,54 @@ to {
 
 Retention there is a scheduled `DELETE` (a `when` flow, `pg_cron`, or partitioning by day) rather than an attribute.
 
+## Aggregation pipelines (MongoDB)
+
+A `step`, or the `to` of a read flow, can run an aggregation pipeline against a Mongo collection. The server does the grouping, so a summary of a few hundred thousand events costs one round trip, not a few hundred thousand documents read into the service.
+
+```hcl
+flow "daily_rollup" {
+  when = "@daily"
+
+  lock {
+    storage { driver = "memory" }    # "redis" with more than one replica
+    key     = "'daily_rollup'"
+    timeout = "10m"
+  }
+
+  step "rollup" {
+    connector = "events_db"
+    target    = "client_events"
+    pipeline = [
+      { "$match" = { received_at = { "$gte" = ":since", "$lt" = ":until" } } },
+      { "$group" = { _id = { store = "$store", event = "$event" }, n = { "$sum" = 1 } } },
+      { "$merge" = { into = "daily_stats", on = "_id", whenMatched = "replace" } },
+    ]
+    params = {
+      until = "timestamp(format_date(now(), 'YYYY-MM-DD') + 'T00:00:00Z')"
+      since = "timestamp(format_date(now(), 'YYYY-MM-DD') + 'T00:00:00Z') - duration('24h')"
+    }
+  }
+}
+```
+
+| Part | How it is read |
+|------|----------------|
+| `pipeline` | A list of stages, run in order. Each stage is a map with **one** operator, written quoted: `{ "$match" = { … } }`. `"$field"` references and `"$$NOW"` pass through as written. |
+| `":name"` | A whole string value starting with `:` is a parameter: it is replaced by the param of that name, **keeping its type**. On a destination, a name no param defines is looked up in the request (a path parameter, say). A name found nowhere fails the request rather than sending the text `:name`. |
+| `params` | **Every string is a CEL expression**, unlike `params` elsewhere: a scheduled flow has no input to mention, and its window comes from `now()`. A literal goes in single quotes (`event = "'page_view'"`); numbers and booleans are taken as written. |
+| `$merge` / `$out` | Allowed only as the last stage. The result is written into the other collection on the server, and the step is left with nothing (`step.rollup` is `null`). |
+| Without them | The rows the last stage produces are the step's value (one row is that row, as for any step read), or the read flow's response. |
+
+**Dates.** A CEL timestamp reaches MongoDB as a BSON date. That matters both ways: a window written as text would never match a date field, and a field stored as text (from `now()`, which is a string) would never match a date window. Store dates as dates: `received_at = "timestamp(now())"` in the transform that writes them.
+
+**Sorting on several fields.** A map has no order, so `"$sort" = { n = -1, _id = 1 }` could sort by `_id` first. Write a multi-field sort as a list: `"$sort" = [{ n = -1 }, { _id = 1 }]`. `mycel validate` refuses the map form.
+
+**Field order.** Mycel writes every document in a stage with its keys sorted. MongoDB compares an embedded document field by field in order, so a `$group` `_id` of several fields has to come out the same way on every run for a `$merge` on `_id` to find the day's row rather than add another.
+
+On a read flow's destination the pipeline replaces the filter: `query_filter`, `operation` and the other write attributes cannot be set beside it. A destination with a pipeline is a read whatever triggered the flow, so a scheduled flow can also run one from its `to`. With several destinations it is refused — run it in a step.
+
+`mycel validate` checks the stage shape, that the connector runs pipelines (`mongodb` does), and that every `:name` in a step's pipeline is one of its params. A `$group` over a large collection is allowed to spill to disk on the server.
+
 ## Transactional writes
 
 To write several statements **atomically** on a single pinned connection (with

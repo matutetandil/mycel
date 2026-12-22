@@ -121,6 +121,11 @@ type Query struct {
 
 	// Params are additional operation-specific parameters.
 	Params map[string]interface{}
+
+	// Pipeline is an aggregation pipeline for a document store (MongoDB):
+	// one single-key map per stage, in order, with its named parameters
+	// already bound. When set it replaces the filter-based read.
+	Pipeline []map[string]interface{}
 }
 
 // Data represents a write operation specification.

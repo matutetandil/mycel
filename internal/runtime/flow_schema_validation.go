@@ -85,6 +85,7 @@ func ValidateFlowSchemas(config *parser.Configuration, reg *schema.Registry) []e
 	errs = append(errs, validateRequestHeaders(config, reg, byName)...)
 	errs = append(errs, validateRawQueries(config, reg, byName)...)
 	errs = append(errs, validateWritePolicy(config, reg, byName)...)
+	errs = append(errs, validatePipelines(config, reg, byName)...)
 
 	sort.Slice(errs, func(i, j int) bool { return errs[i].Error() < errs[j].Error() })
 	return errs
@@ -576,4 +577,103 @@ func queryHint(ref *connectorRef) string {
 		}
 	}
 	return "use \"operation\" or \"target\" as this connector reads them"
+}
+
+// validatePipelines checks every aggregation pipeline (#190): the connector
+// has to run one (mongodb declares `pipeline`), the stages have the shape the
+// server takes, nothing beside it says to do something else, and a step's
+// ":name" placeholders are all defined by its params — a step's params are
+// known here, so a misspelt name is caught before the first run rather than
+// at three in the morning.
+func validatePipelines(
+	config *parser.Configuration,
+	reg *schema.Registry,
+	byName map[string]*connectorRef,
+) []error {
+	var errs []error
+
+	// Attributes that describe a different operation on the same block.
+	conflicting := []string{"query", "operation", "query_filter", "update", "conflict_key", "on_conflict", "ttl"}
+
+	runsPipelines := func(connName string) (bool, *connectorRef) {
+		ref, known := byName[connName]
+		if !known || ref.Type == "profiled" {
+			return true, ref
+		}
+		provider := reg.Lookup(ref.Type, ref.Driver)
+		if provider == nil {
+			return true, ref
+		}
+		if target := provider.TargetSchema(); target != nil {
+			for _, attr := range target.Attrs {
+				if attr.Name == "pipeline" {
+					return true, ref
+				}
+			}
+		}
+		return false, ref
+	}
+
+	check := func(owner, where, connName string, params map[string]interface{}, declared map[string]interface{}, checkNames bool) {
+		raw, has := declared["pipeline"]
+		if !has {
+			return
+		}
+		if ok, ref := runsPipelines(connName); !ok {
+			errs = append(errs, fmt.Errorf(
+				"%s: %s sets \"pipeline\" but connector %q (%s) does not run aggregation pipelines — mongodb does",
+				owner, where, connName, describeType(ref)))
+			return
+		}
+		for _, attr := range conflicting {
+			if _, set := declared[attr]; set {
+				errs = append(errs, fmt.Errorf(
+					"%s: %s sets both \"pipeline\" and %q; the pipeline says everything the read does — drop %q",
+					owner, where, attr, attr))
+			}
+		}
+		stages, err := pipelineStages(raw)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %s: %w", owner, where, err))
+			return
+		}
+		if !checkNames {
+			return
+		}
+		for _, name := range pipelinePlaceholders(stages) {
+			if _, ok := params[name]; !ok {
+				errs = append(errs, fmt.Errorf(
+					"%s: %s: pipeline refers to :%s, which its params do not define", owner, where, name))
+			}
+		}
+	}
+
+	for _, f := range config.Flows {
+		if f == nil {
+			continue
+		}
+		owner := fmt.Sprintf("flow %q", f.Name)
+		for _, step := range f.Steps {
+			if step == nil || step.Connector == "" {
+				continue
+			}
+			check(owner, fmt.Sprintf("step %q", step.Name), step.Connector, step.GetParams(), step.ConnectorParams, true)
+		}
+		if f.To != nil {
+			// A destination's ":name" can also come from the request, which
+			// is not known here.
+			check(owner, "to block", f.To.Connector, f.To.GetParams(), f.To.ConnectorParams, false)
+		}
+		for i, to := range f.MultiTo {
+			if to == nil {
+				continue
+			}
+			if _, has := to.ConnectorParams["pipeline"]; has {
+				errs = append(errs, fmt.Errorf(
+					"%s: to block #%d sets \"pipeline\", which reads, but the flow has several destinations and those are written — run the pipeline in a step",
+					owner, i+1))
+			}
+		}
+	}
+	return errs
 }

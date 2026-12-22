@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"go.mongodb.org/mongo-driver/bson"
-
 	"github.com/matutetandil/mycel/v3/internal/connector"
 )
 
@@ -261,15 +259,16 @@ func TestAggregatingAnswersWithWhatThePipelineProduced(t *testing.T) {
 		t.Fatalf("INSERT_MANY: %v", err)
 	}
 
-	rows, err := c.Aggregate(ctx, target, []bson.M{
-		{"$group": bson.M{
+	result, err := c.Read(ctx, connector.Query{Target: target, Pipeline: []map[string]interface{}{
+		{"$group": map[string]interface{}{
 			"_id":   "$warehouse",
-			"total": bson.M{"$sum": "$on_hand"},
+			"total": map[string]interface{}{"$sum": "$on_hand"},
 		}},
-	})
+	}})
 	if err != nil {
-		t.Fatalf("Aggregate: %v", err)
+		t.Fatalf("pipeline: %v", err)
 	}
+	rows := result.Rows
 	if len(rows) != 2 {
 		t.Fatalf("%d groups, want one per warehouse", len(rows))
 	}
